@@ -15,7 +15,7 @@ def read_pair(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("images", nargs="+", help="Stereo frames at different board poses")
-    parser.add_argument("--square_size", type=float, required=True, help="Square edge in mm")
+    parser.add_argument("--square_size", type=float, default=20.0, help="Square edge in mm (default 20)")
     parser.add_argument("--board", nargs=2, type=int, default=(9, 6),
                         metavar=("COLS", "ROWS"), help="Inner corners (default 9 6)")
     parser.add_argument("--output", default="calibration.npz")

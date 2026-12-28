@@ -40,11 +40,13 @@ Vary distance, tilt, and position across the frame. Keep the entire checkerboard
 
 ## 2. Calibrate
 
-Replace 25 with your measured square edge and adjust the corner counts as needed.
+The default checkerboard has 10 columns × 7 rows of 20 mm squares (9 × 6 inner corners). In [Calib.io](https://calib.io/pages/camera-calibration-pattern-generator), use a 297 × 210 mm board for A4 landscape and print at 100% scale.
 
 ```bash
-python3 calibration.py --square_size 25 --board 9 6 pairs/board*.png
+python3 calibration.py pairs/board*.png
 ```
+
+If your printed squares differ, pass the measured edge length in millimeters with `--square_size`. Use `--board COLS ROWS` to change the inner corner counts.
 
 [calibration.py](calibration.py) skips pairs where either view lacks a detected board and requires at least three usable pairs. It estimates each lens's intrinsics and distortion, then the rotation and translation between the cameras. This accounts for small mounting differences. The default output is `calibration.npz`. Use `--output rig.npz` to keep a separate calibration.
 
