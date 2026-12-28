@@ -1,0 +1,82 @@
+# StereoPiCam
+
+Estimate depth at selected points in a scene using two Raspberry Pi Camera Module 3 cameras. After calibration, run `python3 stereo_vision.py` to capture one stereo pair and display the left image with up to 20 yellow markers and depth labels in millimeters. Press any key in the window to close it.
+
+## Set up the Raspberry Pi
+
+Use Raspberry Pi OS and a board that can operate both cameras at once. Mount the cameras side by side, facing the same direction, and keep the mount rigid. The [Hardware](Hardware/) directory contains the enclosure models and dimension drawing.
+
+Run these commands from the repository root using the system Python on the Pi.
+
+```bash
+sudo apt update
+sudo apt install python3-picamera2 python3-opencv python3-numpy
+python3 -c 'from picamera2 import Picamera2; print(Picamera2.global_camera_info())'
+```
+
+Check that both cameras appear before capturing. If you use a virtual environment on the Pi, create it with `--system-site-packages` so it can access the OS camera libraries. A Windows virtual environment cannot be reused on the Pi.
+
+## 1. Capture checkerboard pairs
+
+Print a checkerboard, mount it flat, and measure the edge of one printed square in millimeters. Count the **inner corner intersections** across and down. A board with 10 × 7 squares has 9 × 6 inner corners.
+
+```bash
+mkdir -p pairs
+python3 stereo_vision.py --save-pair pairs/board01.png
+```
+
+Open the saved image. The physical left camera should provide the left half. If the order is reversed, repeat the capture with `--swap` and include that flag on every subsequent camera command, including live depth estimation. It has no effect on saved input images.
+
+Capture 15–25 pairs using a different filename each time. Reusing a filename overwrites it. To collect another 14 pairs in Bash, reposition the board before each keypress and hold it still until the command finishes.
+
+```bash
+for i in {02..15}; do
+    read -r -p "Press Enter to capture board$i "
+    python3 stereo_vision.py --save-pair "pairs/board$i.png"
+done
+```
+
+Vary distance, tilt, and position across the frame. Keep the entire checkerboard visible to both cameras, including a clear border. Avoid glare and motion blur. The cameras request frames concurrently without hardware synchronization, so use a stationary scene.
+
+## 2. Calibrate
+
+Replace 25 with your measured square edge and adjust the corner counts as needed.
+
+```bash
+python3 calibration.py --square_size 25 --board 9 6 pairs/board*.png
+```
+
+[calibration.py](calibration.py) skips pairs where either view lacks a detected board and requires at least three usable pairs. It estimates each lens's intrinsics and distortion, then the rotation and translation between the cameras. This accounts for small mounting differences. The default output is `calibration.npz`. Use `--output rig.npz` to keep a separate calibration.
+
+Check the reported baseline against the approximate physical distance between lens centers. The stereo RMS measures reprojection error in pixels. Lower is generally better, but validate depth separately with a textured target at several measured distances. An incorrect square size scales both baseline and depth even when RMS looks good.
+
+## 3. Measure depth
+
+```bash
+# Capture and display one annotated image on the Pi desktop
+python3 stereo_vision.py
+
+# Capture over SSH and save the annotated preview without a display
+python3 stereo_vision.py --output result.png
+
+# Process a previously saved side-by-side scene with a named calibration
+python3 stereo_vision.py scene.png --calibration rig.npz --output preview.png
+```
+
+To save an unannotated scene for replay, run `python3 stereo_vision.py --save-pair scene.png`. This mode exits immediately after saving and needs no calibration. File processing and calibration also work off the Pi with Python, NumPy, and OpenCV installed.
+
+[stereo_vision.py](stereo_vision.py) prints CSV rows for the displayed points. The first two columns are pixel coordinates in the original left image, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer.
+
+```csv
+left_x_px,left_y_px,rectified_depth_mm
+159.0,106.0,978.3
+```
+
+## Capture settings and troubleshooting
+
+- **Resolution and focus.** Calibration capture uses 1280 × 720 per camera, producing a 2560 × 720 pair. Live capture uses the saved per-camera resolution. Both modes use manual lens position 1.0, approximately one meter. See the [Picamera2 manual](https://pip-assets.raspberrypi.com/categories/786-raspberry-pi-camera-module-3/documents/RP-008156-DS-7-picamera2-manual.pdf#page=31). Recalibrate after changing focus, resolution, crop, camera order, or mounting.
+- **No depth matches.** Try a well-lit, textured scene visible in both views. Blank walls, reflections, and repeating patterns can produce missing or false matches. Check camera order and calibration if the problem persists.
+- **Unexpected depths.** The script matches ORB features and checks that corresponding rectified points lie on nearly the same horizontal line. Depth equals focal length in pixels times baseline in millimeters divided by horizontal disparity in pixels. Small disparities make distant estimates sensitive to pixel errors. Individual matches can still be wrong.
+- **Resolution error.** Use the original side-by-side frames at the calibration resolution. Cropping or resizing one view changes the geometry.
+
+Synthetic tests exercised calibration, depth estimation, and annotation. Physical camera capture, desktop display, and measurement accuracy still need verification on the assembled Pi rig.
