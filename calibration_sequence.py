@@ -9,7 +9,8 @@ import time
 
 import cv2
 
-from test_shot import open_camera
+from test_shot import SENSOR_SIZE, open_camera
+from calibration_preview import live_preview
 
 
 def save_frame(path, frame):
@@ -21,7 +22,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retry", action="store_true", help="Reuse the latest saved sequence")
     parser.add_argument("--trim", type=int, help="Override seam trim in pixels per side")
+    parser.add_argument("--live", choices=["web", "monitor"], help="Preview before and during capture")
     args = parser.parse_args()
+    if args.retry and args.live:
+        parser.error("--live requires a new capture")
+    if args.trim is not None and not 0 <= args.trim < SENSOR_SIZE[0] // 2:
+        parser.error("Invalid seam trim")
     folder = Path("calibration")
     folder.mkdir(exist_ok=True)
     if args.retry:
@@ -31,7 +37,7 @@ def main():
         run = latest.name.rsplit("_board", 1)[0]
         paths = sorted(folder.glob(f"{run}_board[0-9][0-9].png"))
     else:
-        paths = capture_sequence(folder)
+        paths = capture_sequence(folder, args.live, args.trim)
 
     print(f"Calibrating {len(paths)} shots. Inspect calibration/debug/ for results.", flush=True)
     script = Path(__file__).with_name("calibration.py")
@@ -40,15 +46,26 @@ def main():
                             "--debug-dir", str(folder / "debug"), *options, *map(str, paths)])
 
 
-def capture_sequence(folder):
+def capture_sequence(folder, live=None, trim=None):
     run = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     paths = [folder / f"{run}_board{i:02}.png" for i in range(1, 21)]
 
-    with open_camera() as camera, ThreadPoolExecutor(max_workers=1) as writer:
+    with live_preview(live, trim) as show, open_camera(preview=bool(live)) as camera, ThreadPoolExecutor(max_workers=1) as writer:
+        if live:
+            import select
+            print("Check both views, then press Enter here to start.", flush=True)
+            while True:
+                show(camera, "Press Enter in SSH to start")
+                if select.select([sys.stdin], [], [], 0)[0]:
+                    input()
+                    break
         print("First shot in 5 seconds. Hold the board still for each shot.", flush=True)
         deadline = time.monotonic() + 5
         pending = None
         for i, path in enumerate(paths, 1):
+            if live:
+                while (remaining := deadline - time.monotonic()) > .15:
+                    show(camera, f"Shot {i}/20 in {remaining:.1f}s")
             time.sleep(max(0, deadline - time.monotonic()))
             if pending is not None:
                 pending.result()

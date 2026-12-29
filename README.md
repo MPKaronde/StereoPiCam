@@ -26,6 +26,20 @@ Run `python3 calibration_sequence.py` for the default 10 × 7 checkerboard with 
 
 The script saves timestamped raw PNGs in `calibration/` and passes only the current run to `calibration.py`. It updates `crops.png` and, on success, `calibration.npz` in the working directory. To retry with a different trim, use the manual calibration command below with the timestamp prefix of that run.
 
+### Live preview over SSH
+
+From your computer, connect with port forwarding (replace `pi` with the Pi hostname or IP as needed).
+
+```bash
+ssh -L 8080:127.0.0.1:8080 pi@pi
+cd ~/Documents/StereoPiCam
+python3 calibration_sequence.py --live web
+```
+
+Open [the preview](http://127.0.0.1:8080/) on your computer. The server listens only on Pi loopback. Keep both reflections of the board outside the central strip between the red lines. Press Enter in SSH to begin the five-second countdown. The 1024 × 576 preview closes after capture. The saved full-resolution frames contain no overlays. Preview speed and shot timing depend on camera and storage throughput.
+
+For a monitor plugged into the Pi, log into the Pi desktop as the same user. From SSH run `DISPLAY=:0 python3 calibration_sequence.py --live monitor` if that desktop uses X display `:0`. If Qt cannot connect, use web mode and open the same URL in the Pi desktop browser. Both modes accept Enter from SSH. Ctrl+C stops capture.
+
 ### Diagnose skipped shots
 
 Run `python3 calibration_sequence.py --retry` to reprocess the latest timestamped sequence without using the camera. Check `calibration/debug/` for annotated JPEGs. Each shows both upright halves before automatic swapping. Red lines mark the seam crop. A retry refreshes the previews for that run.

@@ -10,7 +10,7 @@ SENSOR_SIZE = (4608, 2592)
 
 
 @contextmanager
-def open_camera(index=0):
+def open_camera(index=0, *, preview=False):
     from picamera2 import Picamera2
     from libcamera import controls
 
@@ -18,6 +18,7 @@ def open_camera(index=0):
     try:
         # Match the calibration view so the edges reflect the stereo workflow.
         config = camera.create_still_configuration(
+            lores={"size": (1024, 576), "format": "YUV420"} if preview else None,
             main={"size": SENSOR_SIZE, "format": "RGB888"},
             controls={"AfMode": controls.AfModeEnum.Manual, "LensPosition": 1.0},
             queue=False)
