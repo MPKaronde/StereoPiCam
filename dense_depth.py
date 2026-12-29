@@ -5,6 +5,27 @@ import numpy as np
 from mirrors import vertical_basis
 
 
+def colorize_depth(depth, valid):
+    """Stretch this frame's usable depths from red through green to blue."""
+    mask = valid & np.isfinite(depth) & (depth > 0)
+    hsv = np.zeros((*depth.shape, 3), dtype=np.uint8)
+    values = depth[mask]
+    if not values.size:
+        return hsv
+
+    # Keep a few extreme disparities from washing out the rest of the scene.
+    near, far = np.percentile(values, [2, 98])
+    if near == far:
+        near, far = values.min(), values.max()
+    if near == far:
+        hsv[mask] = (60, 255, 255)
+    else:
+        fraction = np.clip((values - near) / (far - near), 0, 1)
+        hsv[mask, 0] = np.rint(120 * fraction)
+        hsv[mask, 1:] = 255
+    return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+
 def heatmap(left, right, cal):
     size = left.shape[:2][::-1]
     K1, D1, K2, D2, R, T = (cal[k] for k in ("K1", "D1", "K2", "D2", "R", "T"))
@@ -49,7 +70,4 @@ def heatmap(left, right, cal):
     xr = np.clip(xr, 0, dims[0]-1)
     valid &= visible[y, xr] & (reverse[y, xr] > -span) & (abs(d + reverse[y, xr]) <= 1)
     z = -scale * p2[0, 3] / np.maximum(d, 1)
-    colors = np.uint8([[40,40,255], [0,150,255], [0,255,255], [60,230,60], [255,150,40]])
-    result = colors[np.clip(z // 500, 0, 4).astype(int)]
-    result[~valid] = 0
-    return result
+    return colorize_depth(z, valid)

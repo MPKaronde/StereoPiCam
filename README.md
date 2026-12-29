@@ -152,7 +152,9 @@ Diagnostics on stderr show feature counts, mutual matches, vertical alignment, d
 
 [stereo_vision.py](stereo_vision.py) prints CSV for every accepted point, including those without a label. The first two columns are pixel coordinates in the upright cropped left view, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer. Use `--confidence` to append a relative score from vertical alignment and local disparity agreement. It is a heuristic, not a probability. Strongly isolated disparity outliers in populated 40-pixel cells are suppressed.
 
-Markers use red below 500 mm, orange up to 1 m, yellow up to 1.5 m, green up to 2 m and blue beyond. Add `--dense heatmap.png` alongside `--output joint.png` to save an experimental reduced-resolution rectified StereoSGBM map in those bands. Black indicates missing or inconsistent disparity. The map has a different coordinate system from the sparse markers and needs good rectification. Border bands and low-texture surfaces can remain black.
+Sparse markers use red below 500 mm, orange up to 1 m, yellow up to 1.5 m, green up to 2 m and blue beyond.
+
+Add `--dense heatmap.png` alongside `--output joint.png` to save a rectified StereoSGBM heatmap. Each image gets its own continuous spectrum from red (near) through yellow, green and cyan to blue (far). The scale clips at the 2nd and 98th percentiles of valid depths to limit outlier effects. If those coincide, it uses the full valid range. A single depth appears green. Black indicates missing or inconsistent disparity. Colors are relative to each frame. Use the sparse CSV for comparisons in millimeters across images.
 
 ```csv
 left_x_px,left_y_px,rectified_depth_mm
