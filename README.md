@@ -16,6 +16,12 @@ python3 -c 'from picamera2 import Picamera2; print(Picamera2.global_camera_info(
 
 Check that both cameras appear before capturing. If you use a virtual environment on the Pi, create it with `--system-site-packages` so it can access the OS camera libraries. A Windows virtual environment cannot be reused on the Pi.
 
+## Check mirror coverage
+
+Run `python3 test_shot.py` to save camera 0 to `test.png` in the current directory. Each run overwrites the file. To check the other camera separately, run `python3 test_shot.py --camera 1 --output test1.png`.
+
+Inspect all four edges and corners for gaps or visible mirror borders. The unannotated image uses the same 1280 × 720 view and focus as calibration. Only one camera is needed, and no calibration file or display is required.
+
 ## 1. Capture checkerboard pairs
 
 Print a checkerboard, mount it flat, and measure the edge of one printed square in millimeters. Count the **inner corner intersections** across and down. A board with 10 × 7 squares has 9 × 6 inner corners.
