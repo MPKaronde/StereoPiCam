@@ -58,7 +58,7 @@ def live_preview(mode, trim):
         Thread(target=server.serve_forever, daemon=True).start()
         print("Preview at http://127.0.0.1:8080", flush=True)
 
-    def show(camera, message, stage=None):
+    def show(camera, message=None, stage=None):
         yuv = camera.capture_array("lores")
         view = cv2.rotate(cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420), cv2.ROTATE_180)
         h, w = view.shape[:2]
@@ -70,11 +70,12 @@ def live_preview(mode, trim):
                 view = cv2.hconcat([left, right])
             else:
                 view = left if stage == "left" else right
-        else:
+        elif message:
             for x in (w // 2 - margin, w // 2 + margin):
                 cv2.line(view, (x, 0), (x, h), (0, 0, 255), 2)
-        view = cv2.copyMakeBorder(view, 40, 0, 0, 0, cv2.BORDER_CONSTANT)
-        cv2.putText(view, message, (8, 28), 0, .7, (0, 255, 255), 2)
+        if message:
+            view = cv2.copyMakeBorder(view, 40, 0, 0, 0, cv2.BORDER_CONSTANT)
+            cv2.putText(view, message, (8, 28), 0, .7, (0, 255, 255), 2)
         if mode == "monitor":
             cv2.imshow("Mirror calibration", view)
             cv2.waitKey(1)

@@ -18,6 +18,8 @@ Check that camera 0 appears before capturing. If you use a virtual environment o
 
 ## Check mirror coverage
 
+For a continuous view while adjusting the enclosure, connect from your computer with `ssh -L 8080:127.0.0.1:8080 pi@pi`. On the Pi run `python3 view.py` from the project root, then open [the live view](http://127.0.0.1:8080/) on your computer. The 1024 × 576 preview shows the entire upright frame, including the seam and outer edges, without overlays. It saves nothing. Press Ctrl+C in SSH to release the camera before running another capture script.
+
 Run `python3 test_shot.py` to save camera 0 to `test.png`. This raw 4608 x 2592 image should contain both reflections upside down. Check for obstructions and blur in both views. Keep raw images unchanged. Each run overwrites the same filename.
 
 ## Automatic calibration
