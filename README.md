@@ -33,8 +33,10 @@ From your computer, connect with port forwarding (replace `pi` with the Pi hostn
 ```bash
 ssh -L 8080:127.0.0.1:8080 pi@pi
 cd ~/Documents/StereoPiCam
-python3 calibration_sequence.py --live web
+python3 calibration_sequence.py --live web --shots 50 --interval 3
 ```
+
+This example takes about 2 minutes 32 seconds from Enter to the last shot. All capture modes accept `--shots` (minimum 3, default 20) and `--interval` (positive seconds, decimals allowed, default 3). The initial delay stays at 5 seconds. Retry processes all saved shots from the latest sequence.
 
 Open [the preview](http://127.0.0.1:8080/) on your computer. The server listens only on Pi loopback. Keep both reflections of the board outside the central strip between the red lines. Press Enter in SSH to begin the five-second countdown. The 1024 × 576 preview closes after capture. The saved full-resolution frames contain no overlays. Preview speed and shot timing depend on camera and storage throughput.
 

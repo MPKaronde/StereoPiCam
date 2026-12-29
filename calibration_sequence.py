@@ -1,7 +1,8 @@
-"""Capture 20 mirror frames at three-second intervals and run calibration."""
+"""Capture a timed sequence of mirror frames and run calibration."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -23,7 +24,13 @@ def main():
     parser.add_argument("--retry", action="store_true", help="Reuse the latest saved sequence")
     parser.add_argument("--trim", type=int, help="Override seam trim in pixels per side")
     parser.add_argument("--live", choices=["web", "monitor"], help="Preview before and during capture")
+    parser.add_argument("--shots", type=int, default=20, help="Number of frames (minimum 3, default 20)")
+    parser.add_argument("--interval", type=float, default=3, help="Seconds between shots (default 3)")
     args = parser.parse_args()
+    if args.shots < 3:
+        parser.error("--shots must be at least 3")
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("--interval must be a positive finite number")
     if args.retry and args.live:
         parser.error("--live requires a new capture")
     if args.trim is not None and not 0 <= args.trim < SENSOR_SIZE[0] // 2:
@@ -31,13 +38,15 @@ def main():
     folder = Path("calibration")
     folder.mkdir(exist_ok=True)
     if args.retry:
-        latest = max(folder.glob("*_board[0-9][0-9].png"), default=None)
+        saved = [p for p in folder.glob("*_board*.png") if p.stem.rsplit("_board", 1)[1].isdigit()]
+        latest = max(saved, default=None)
         if latest is None:
             parser.error("No saved sequence in calibration/")
         run = latest.name.rsplit("_board", 1)[0]
-        paths = sorted(folder.glob(f"{run}_board[0-9][0-9].png"))
+        paths = sorted((p for p in saved if p.name.startswith(f"{run}_board")),
+                       key=lambda p: int(p.stem.rsplit("_board", 1)[1]))
     else:
-        paths = capture_sequence(folder, args.live, args.trim)
+        paths = capture_sequence(folder, args.live, args.trim, args.shots, args.interval)
 
     print(f"Calibrating {len(paths)} shots. Inspect calibration/debug/ for results.", flush=True)
     script = Path(__file__).with_name("calibration.py")
@@ -46,9 +55,9 @@ def main():
                             "--debug-dir", str(folder / "debug"), *options, *map(str, paths)])
 
 
-def capture_sequence(folder, live=None, trim=None):
+def capture_sequence(folder, live=None, trim=None, shots=20, interval=3):
     run = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    paths = [folder / f"{run}_board{i:02}.png" for i in range(1, 21)]
+    paths = [folder / f"{run}_board{i:02}.png" for i in range(1, shots + 1)]
 
     with live_preview(live, trim) as show, open_camera(preview=bool(live)) as camera, ThreadPoolExecutor(max_workers=1) as writer:
         if live:
@@ -65,13 +74,13 @@ def capture_sequence(folder, live=None, trim=None):
         for i, path in enumerate(paths, 1):
             if live:
                 while (remaining := deadline - time.monotonic()) > .15:
-                    show(camera, f"Shot {i}/20 in {remaining:.1f}s")
+                    show(camera, f"Shot {i}/{shots} in {remaining:.1f}s")
             time.sleep(max(0, deadline - time.monotonic()))
             if pending is not None:
                 pending.result()
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + interval
             frame = camera.capture_array()
-            print(f"Captured {i}/20", flush=True)
+            print(f"Captured {i}/{shots}", flush=True)
             pending = writer.submit(save_frame, path, frame)
         pending.result()
 
