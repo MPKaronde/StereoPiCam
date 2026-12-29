@@ -1,6 +1,6 @@
 # StereoPiCam
 
-Estimate depth at selected points in a scene using one Raspberry Pi Camera Module 3 and a stereo mirror assembly. After calibration, run `python3 stereo_vision.py` to capture one stereo pair and display the left image with up to 20 yellow markers and depth labels in millimeters. Press any key in the window to close it.
+Estimate depth at selected points in a scene using one Raspberry Pi Camera Module 3 and a stereo mirror assembly. After calibration, run `python3 stereo_vision.py` to capture one stereo pair and display the left image with up to 50 yellow markers and depth labels in millimeters. Press any key in the window to close it.
 
 ## Set up the Raspberry Pi
 
@@ -104,6 +104,10 @@ python3 stereo_vision.py scene.png --calibration rig.npz --output preview.png
 ```
 
 To save an unannotated scene for replay, run `python3 stereo_vision.py --save-pair scene.png`. This mode exits immediately after saving and needs no calibration. File processing and calibration also work off the Pi with Python, NumPy, and OpenCV installed.
+
+The matcher enhances local contrast and searches at full and half resolution. It requests up to 3,500 ORB features per view at each scale. Use `python3 stereo_vision.py --features 5000 --points 75 --output result.png` to search more features and allow more labels. More features increase processing time on the Pi. The label limit cannot create matches in a blank area.
+
+Diagnostics on stderr show feature counts, mutual matches, vertical alignment, disparity checks and labels. Matches from both scales may cover the same location. Overlapping labels are skipped.
 
 [stereo_vision.py](stereo_vision.py) prints CSV rows for the displayed points. The first two columns are pixel coordinates in the upright cropped left view, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer.
 
