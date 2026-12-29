@@ -31,7 +31,36 @@ def feature_pairs(left, right, features, scale):
     return pairs
 
 
-def depths(left, right, cal, features=3500):
+def refine_matches(left, right, xy, uv):
+    """Use ORB as the initial displacement, then verify local texture both ways."""
+    xy = np.ascontiguousarray(xy.reshape(-1, 1, 2))
+    uv = np.ascontiguousarray(uv.reshape(-1, 1, 2))
+    opts = dict(winSize=(21, 21), maxLevel=1, flags=cv2.OPTFLOW_USE_INITIAL_FLOW)
+    forward, ok, error = cv2.calcOpticalFlowPyrLK(left, right, xy, uv.copy(), **opts)
+    backward, back_ok, _ = cv2.calcOpticalFlowPyrLK(right, left, forward, xy.copy(), **opts)
+    keep = (ok.ravel() == 1) & (back_ok.ravel() == 1) & (error.ravel() <= 20)
+    keep &= np.linalg.norm((backward - xy).reshape(-1, 2), axis=1) <= 0.75
+    keep &= np.linalg.norm((forward - uv).reshape(-1, 2), axis=1) <= 5
+    print(f"{keep.sum()}/{len(xy)} pass local tracking", file=sys.stderr)
+    return xy[keep].reshape(-1, 2), forward[keep].reshape(-1, 2)
+
+
+def rectify(points, K, D, rotation, projection):
+    # Off-axis mirror rays can require more than five undistortion iterations.
+    undistort = getattr(cv2, "undistortPointsIter", cv2.undistortPoints)
+    rays = undistort(
+        np.ascontiguousarray(points.reshape(-1, 1, 2)), K, D, R=None, P=None,
+        criteria=(cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 30, .001))
+    rays = np.column_stack((rays.reshape(-1, 2), np.ones(len(points))))
+    original, _ = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K, D)
+    residual = np.linalg.norm(original.reshape(-1, 2) - points, axis=1)
+    projected = rays @ rotation.T @ projection[:, :3].T
+    valid = (residual < .1) & (projected[:, 2] > 0)
+    projected[~valid] = np.nan
+    return projected[:, :2] / projected[:, 2:]
+
+
+def depths(left, right, cal, features=3500, check_board=False):
     size = left.shape[:2][::-1]
     if tuple(cal["size"]) != size:
         raise ValueError("Image resolution differs from calibration")
@@ -43,19 +72,41 @@ def depths(left, right, cal, features=3500):
 
     left = cv2.cvtColor(left, cv2.COLOR_BGR2GRAY)
     right = cv2.cvtColor(right, cv2.COLOR_BGR2GRAY)
-    matches = feature_pairs(left, right, features, 1)
-    matches.extend(feature_pairs(left, right, features, .5))
-    if not matches:
+    if check_board:
+        from calibration import detect_board
+        xy = detect_board(left, (9, 6))
+        uv = detect_board(right, (9, 6))
+        if xy is None or uv is None:
+            raise ValueError("Need the full 9 x 6 inner corner grid in both cropped views")
+        xy, uv = xy.reshape(-1, 2), uv.reshape(-1, 2)
+        if (xy[-1] - xy[0]) @ (uv[-1] - uv[0]) < 0:
+            uv = uv[::-1]
+    else:
+        matches = feature_pairs(left, right, features, 1)
+        matches.extend(feature_pairs(left, right, features, .5))
+        if not matches:
+            return
+        matches.sort(key=lambda item: item[0])
+        xy, uv = np.float32([pair for _, pair in matches]).transpose(1, 0, 2)
+        xy, uv = refine_matches(left, right, xy, uv)
+    if not len(xy):
         return
-    matches.sort(key=lambda item: item[0])
-    xy, uv = np.float32([pair for _, pair in matches]).transpose(1, 0, 2)
-    # Rectify only the matched points. Correspondences should share a scanline.
-    p = cv2.undistortPoints(xy.reshape(-1, 1, 2), K1, D1, R=R1, P=P1)
-    q = cv2.undistortPoints(uv.reshape(-1, 1, 2), K2, D2, R=R2, P=P2)
+    p = rectify(xy, K1, D1, R1, P1)
+    q = rectify(uv, K2, D2, R2, P2)
     disparity, dy = (p.reshape(-1, 2) - q.reshape(-1, 2)).T
     aligned = np.abs(dy) <= 1.5
     valid = aligned & (disparity >= 1) & np.isfinite(disparity)
     print(f"{aligned.sum()} vertically aligned, {valid.sum()} pass disparity", file=sys.stderr)
+    if check_board:
+        # Include vertical outliers in diagnostics to avoid hiding calibration errors.
+        for name, ids in zip(("left", "center", "right"), np.array_split(xy[:, 0].argsort(), 3)):
+            ids = ids[np.isfinite(disparity[ids]) & (disparity[ids] >= 1)]
+            if len(ids):
+                z = -P2[0, 3] / disparity[ids]
+                print(f"{name} third: {len(ids)}/18 corners, median {np.median(z):.1f} mm, "
+                      f"vertical RMS {np.sqrt(np.mean(dy[ids]**2)):.2f} px", file=sys.stderr)
+            else:
+                print(f"{name} third: no usable disparities", file=sys.stderr)
     for (x, y), d in zip(xy[valid], disparity[valid]):
         yield x, y, -P2[0, 3] / d
 
@@ -96,6 +147,7 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("image", nargs="?", help="Optional raw mirror frame")
     source.add_argument("--save-pair", metavar="PNG", help="Save a raw mirror frame and exit")
+    parser.add_argument("--check-board", action="store_true", help="Measure the default checkerboard by thirds")
     parser.add_argument("--output", help="Save annotated preview instead of opening a window")
     parser.add_argument("--calibration", default="calibration.npz")
     parser.add_argument("--features", type=int, default=3500, help="ORB features per view per scale (3500)")
@@ -123,7 +175,7 @@ def main():
                 # Original archives expect preassembled left-first pairs.
                 left, right = np.hsplit(frame, 2)
             print("left_x_px,left_y_px,rectified_depth_mm")
-            view = annotate(left, depths(left, right, cal, args.features), args.points)
+            view = annotate(left, depths(left, right, cal, args.features, args.check_board), args.points)
         if args.output:
             if not cv2.imwrite(args.output, view):
                 parser.error("Could not save preview")

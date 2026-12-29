@@ -62,14 +62,38 @@ def inspect_view(view, board, start, width, debug):
 def fit_view(objects, points, raw_size, offset):
     # Both halves share a lens whose principal point may lie outside the crop.
     full = [p + np.float32([offset, 0]) for p in points]
-    _, K, D, _, _ = cv2.calibrateCamera(objects, full, raw_size, None, None)
+    rms, K, D, _, _ = cv2.calibrateCamera(objects, full, raw_size, None, None)
+    print(f"Upright {'right' if offset else 'left'}: {len(points)} shots, RMS {rms:.3f} px")
     K[0, 2] -= offset
     return K, D
+
+
+def fit_stage(images, side, grid, raw_size, trim, args, parser):
+    width = raw_size[0] // 2 - trim
+    points = []
+    for path in images:
+        frame = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        if frame is None or frame.shape[::-1] != raw_size:
+            parser.error(f"{path}: unreadable or inconsistent frame dimensions")
+        view = split_views(frame, 0)[side]
+        pts, status, preview = inspect_view(view, tuple(args.board), side * trim, width, args.debug_dir)
+        print(f"{path}: {status}", flush=True)
+        if args.debug_dir:
+            target = args.debug_dir / (Path(path).stem + ".jpg")
+            if not cv2.imwrite(str(target), preview):
+                parser.error(f"Cannot save {target}")
+        if pts is not None:
+            points.append(pts)
+    if len(points) < 3:
+        parser.error(f"Need at least 3 usable {'right' if side else 'left'} shots")
+    return fit_view([grid] * len(points), points, raw_size, side * (raw_size[0] - width))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("images", nargs="+", help="Stereo frames at different board poses")
+    parser.add_argument("--left-images", nargs="+", help="Raw frames for upright left intrinsics")
+    parser.add_argument("--right-images", nargs="+", help="Raw frames for upright right intrinsics")
     parser.add_argument("--square_size", type=float, default=20.0, help="Square edge in mm (default 20)")
     parser.add_argument("--board", nargs=2, type=int, default=(9, 6),
                         metavar=("COLS", "ROWS"), help="Inner corners (default 9 6)")
@@ -78,6 +102,8 @@ def main():
     parser.add_argument("--preview", help="Save first upright cropped pair for inspection")
     parser.add_argument("--debug-dir", type=Path, help="Save annotated detection results for every shot")
     args = parser.parse_args()
+    if bool(args.left_images) != bool(args.right_images):
+        parser.error("Supply both --left-images and --right-images")
     if not np.isfinite(args.square_size) or args.square_size <= 0 or min(args.board) < 3:
         parser.error("Use a positive square size and at least 3 inner corners per axis")
 
@@ -96,6 +122,11 @@ def main():
         if raw_size is None:
             raw_size = frame.shape[::-1]
             trim = raw_size[0] // 20 if args.trim is None else args.trim
+            if raw_size[0] % 2 or not 0 <= trim < raw_size[0] // 2:
+                parser.error("Invalid frame width or trim")
+            if args.left_images:
+                K1, D1 = fit_stage(args.left_images, 0, grid, raw_size, trim, args, parser)
+                K2, D2 = fit_stage(args.right_images, 1, grid, raw_size, trim, args, parser)
         elif frame.shape[::-1] != raw_size:
             parser.error(f"{path}: resolution changed")
         try:
@@ -128,8 +159,9 @@ def main():
     if len(left) < 3:
         parser.error("Need at least 3 usable stereo frames. Aim for 15–25 varied poses.")
     objects = [grid] * len(left)
-    K1, D1 = fit_view(objects, left, raw_size, 0)
-    K2, D2 = fit_view(objects, right, raw_size, raw_size[0] - size[0])
+    if not args.left_images:
+        K1, D1 = fit_view(objects, left, raw_size, 0)
+        K2, D2 = fit_view(objects, right, raw_size, raw_size[0] - size[0])
     rms, _, _, _, _, R, T, _, _ = cv2.stereoCalibrate(
         objects, left, right, K1, D1, K2, D2, size, flags=cv2.CALIB_FIX_INTRINSIC)
     if abs(T[0, 0]) <= max(abs(T[1, 0]), abs(T[2, 0])):

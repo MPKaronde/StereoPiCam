@@ -42,6 +42,24 @@ Open [the preview](http://127.0.0.1:8080/) on your computer. The server listens 
 
 For a monitor plugged into the Pi, log into the Pi desktop as the same user. From SSH run `DISPLAY=:0 python3 calibration_sequence.py --live monitor` if that desktop uses X display `:0`. If Qt cannot connect, use web mode and open the same URL in the Pi desktop browser. Both modes accept Enter from SSH. Ctrl+C stops capture.
 
+### Three-stage mirror calibration
+
+With the SSH tunnel above open, run
+
+```bash
+python3 calibration_sequence.py --precise --live web
+```
+
+Open [the preview](http://127.0.0.1:8080/). Press Enter **in SSH before each stage**. Each starts with a five-second delay and captures 25 frames at three-second intervals. The preview shows the stage, upcoming shot number and countdown. Use `--shots 15` for 15 per stage, or adjust `--interval`. Without live preview the stages advance automatically.
+
+1. **Left** shows just the upright left crop. Fill different areas of that reflection with the board, including the edges. Keep the board sharp and the white border visible.
+2. **Right** repeats this for the upright right crop. The board can be completely outside the inactive reflection during either single-side stage.
+3. **Stereo** shows both crops side by side. Keep the entire board in both views and vary distance and tilt.
+
+The stage names refer to upright image halves before automatic camera ordering. All 75 full-resolution frames are saved under `calibration/precise_<timestamp>/`. After capture, the script fits each side from its own shots, then holds those intrinsics fixed while fitting the stereo geometry. Check the run's `debug/` folder for detections. Success replaces `calibration.npz`. Back it up first to compare against the previous fit.
+
+Use `python3 calibration_sequence.py --precise --retry` to refit the latest precise run. Repeat any custom `--trim` setting. Ordinary `--retry` still selects only ordinary runs.
+
 ### Diagnose skipped shots
 
 Run `python3 calibration_sequence.py --retry` to reprocess the latest timestamped sequence without using the camera. Check `calibration/debug/` for annotated JPEGs. Each shows both upright halves before automatic swapping. Red lines mark the seam crop. A retry refreshes the previews for that run.
@@ -115,6 +133,18 @@ Diagnostics on stderr show feature counts, mutual matches, vertical alignment, d
 left_x_px,left_y_px,rectified_depth_mm
 159.0,106.0,978.3
 ```
+
+## Check depth accuracy
+
+Use a fresh shot of the default 9 × 6 inner-corner board on a flat surface facing the rig. Keep the whole grid visible in both crops. Run this command once per position, changing the output filename to keep each preview.
+
+```bash
+python3 stereo_vision.py --check-board --output board-center.png
+```
+
+Slide the board left and right along the same plane without turning it toward the camera. Compare the median depths at each position, then repeat at a second measured distance. The three terminal summaries refer to thirds of the detected board. They include positive disparities of at least 1 px even when vertical error exceeds the normal label threshold. A tilt can create a real depth gradient. A repeatable bias with image position on a parallel plane warrants checking calibration coverage and mirror alignment.
+
+Board mode uses detected corners directly. Normal scene mode refines ORB matches using subpixel optical flow and checks that tracking back returns within 0.75 px. This can reduce the number of labels. Both modes check that undistorted rays project back within 0.1 px of the observed points. Neither check guarantees accurate calibration.
 
 ## Capture settings and troubleshooting
 

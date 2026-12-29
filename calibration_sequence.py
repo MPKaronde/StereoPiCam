@@ -24,9 +24,12 @@ def main():
     parser.add_argument("--retry", action="store_true", help="Reuse the latest saved sequence")
     parser.add_argument("--trim", type=int, help="Override seam trim in pixels per side")
     parser.add_argument("--live", choices=["web", "monitor"], help="Preview before and during capture")
-    parser.add_argument("--shots", type=int, default=20, help="Number of frames (minimum 3, default 20)")
+    parser.add_argument("--precise", action="store_true", help="Collect left, right, then stereo stages")
+    parser.add_argument("--shots", type=int, help="Shots per stage (default 20, or 25 with --precise)")
     parser.add_argument("--interval", type=float, default=3, help="Seconds between shots (default 3)")
     args = parser.parse_args()
+    if args.shots is None:
+        args.shots = 25 if args.precise else 20
     if args.shots < 3:
         parser.error("--shots must be at least 3")
     if not math.isfinite(args.interval) or args.interval <= 0:
@@ -37,7 +40,28 @@ def main():
         parser.error("Invalid seam trim")
     folder = Path("calibration")
     folder.mkdir(exist_ok=True)
-    if args.retry:
+    options = [] if args.trim is None else ["--trim", str(args.trim)]
+    if args.precise:
+        if args.retry:
+            directory = max(folder.glob("precise_*"), default=None)
+            if directory is None:
+                parser.error("No precise runs found")
+        else:
+            directory = folder / datetime.now().strftime("precise_%Y%m%d_%H%M%S_%f")
+            directory.mkdir()
+            with live_preview(args.live, args.trim) as show, open_camera(preview=bool(args.live)) as camera:
+                for stage in ("left", "right", "stereo"):
+                    capture_stage(directory, stage, camera, show, args.shots, args.interval)
+        groups = {}
+        for stage in ("left", "right", "stereo"):
+            groups[stage] = sorted(directory.glob(f"{stage}_board*.png"))
+            if len(groups[stage]) < 3:
+                parser.error(f"Incomplete {stage} stage in {directory}")
+        paths = groups["stereo"]
+        options.extend(["--left-images", *map(str, groups["left"]),
+                        "--right-images", *map(str, groups["right"])])
+        folder = directory
+    elif args.retry:
         saved = [p for p in folder.glob("*_board*.png") if p.stem.rsplit("_board", 1)[1].isdigit()]
         latest = max(saved, default=None)
         if latest is None:
@@ -48,39 +72,45 @@ def main():
     else:
         paths = capture_sequence(folder, args.live, args.trim, args.shots, args.interval)
 
-    print(f"Calibrating {len(paths)} shots. Inspect calibration/debug/ for results.", flush=True)
+    print(f"Calibrating with {len(paths)} stereo shots. Inspect {folder / 'debug'} for results.", flush=True)
     script = Path(__file__).with_name("calibration.py")
-    options = [] if args.trim is None else ["--trim", str(args.trim)]
     return subprocess.call([sys.executable, str(script), "--preview", "crops.png",
-                            "--debug-dir", str(folder / "debug"), *options, *map(str, paths)])
+                            "--debug-dir", str(folder / "debug"), *map(str, paths), *options])
 
 
 def capture_sequence(folder, live=None, trim=None, shots=20, interval=3):
-    run = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    paths = [folder / f"{run}_board{i:02}.png" for i in range(1, shots + 1)]
+    with live_preview(live, trim) as show, open_camera(preview=bool(live)) as camera:
+        return capture_stage(folder, None, camera, show, shots, interval)
 
-    with live_preview(live, trim) as show, open_camera(preview=bool(live)) as camera, ThreadPoolExecutor(max_workers=1) as writer:
-        if live:
-            import select
-            print("Check both views, then press Enter here to start.", flush=True)
-            while True:
-                show(camera, "Press Enter in SSH to start")
-                if select.select([sys.stdin], [], [], 0)[0]:
-                    input()
-                    break
+
+def capture_stage(folder, stage, camera, show, shots, interval):
+    run = stage or datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    paths = [folder / f"{run}_board{i:02}.png" for i in range(1, shots + 1)]
+    label = stage.capitalize() if stage else "Shot"
+    if show:
+        import select
+        print(f"{label}: check framing, then press Enter in SSH.", flush=True)
+        while True:
+            show(camera, f"{label} 0/{shots}  Press Enter in SSH", stage)
+            if select.select([sys.stdin], [], [], 0)[0]:
+                input()
+                break
+    elif stage:
+        print(f"Starting {label} stage", flush=True)
+    with ThreadPoolExecutor(max_workers=1) as writer:
         print("First shot in 5 seconds. Hold the board still for each shot.", flush=True)
         deadline = time.monotonic() + 5
         pending = None
         for i, path in enumerate(paths, 1):
-            if live:
+            if show:
                 while (remaining := deadline - time.monotonic()) > .15:
-                    show(camera, f"Shot {i}/{shots} in {remaining:.1f}s")
+                    show(camera, f"{label} {i}/{shots} in {remaining:.1f}s", stage)
             time.sleep(max(0, deadline - time.monotonic()))
             if pending is not None:
                 pending.result()
             deadline = time.monotonic() + interval
             frame = camera.capture_array()
-            print(f"Captured {i}/{shots}", flush=True)
+            print(f"Captured {label} {i}/{shots}", flush=True)
             pending = writer.submit(save_frame, path, frame)
         pending.result()
 
