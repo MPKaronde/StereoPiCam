@@ -1,5 +1,12 @@
 """Coordinate conventions shared by calibration and depth estimation."""
 import cv2
+import numpy as np
+
+
+def vertical_basis(xy, size):
+    """Quadratic surface in normalized upright left crop coordinates."""
+    x, y = (2 * xy / size - 1).T
+    return np.column_stack((np.ones_like(x), x, y, x*x, x*y, y*y))
 
 
 def split_views(frame, trim, swap=False):

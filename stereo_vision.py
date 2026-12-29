@@ -4,7 +4,7 @@ import sys
 import cv2
 import numpy as np
 
-from mirrors import split_views
+from mirrors import split_views, vertical_basis
 from test_shot import capture_frame
 
 
@@ -60,7 +60,7 @@ def rectify(points, K, D, rotation, projection):
     return projected[:, :2] / projected[:, 2:]
 
 
-def depths(left, right, cal, features=3500, check_board=False):
+def depths(left, right, cal, features=3500, check_board=False, confidence=False):
     size = left.shape[:2][::-1]
     if tuple(cal["size"]) != size:
         raise ValueError("Image resolution differs from calibration")
@@ -94,7 +94,10 @@ def depths(left, right, cal, features=3500, check_board=False):
     p = rectify(xy, K1, D1, R1, P1)
     q = rectify(uv, K2, D2, R2, P2)
     disparity, dy = (p.reshape(-1, 2) - q.reshape(-1, 2)).T
-    aligned = np.abs(dy) <= 1.5
+    if "vertical_coeff" in cal:
+        dy -= vertical_basis(xy, size) @ cal["vertical_coeff"]
+    tolerance = float(cal.get("vertical_limit", 1.5))
+    aligned = np.abs(dy) <= tolerance
     valid = aligned & (disparity >= 1) & np.isfinite(disparity)
     print(f"{aligned.sum()} vertically aligned, {valid.sum()} pass disparity", file=sys.stderr)
     if check_board:
@@ -107,8 +110,36 @@ def depths(left, right, cal, features=3500, check_board=False):
                       f"vertical RMS {np.sqrt(np.mean(dy[ids]**2)):.2f} px", file=sys.stderr)
             else:
                 print(f"{name} third: no usable disparities", file=sys.stderr)
-    for (x, y), d in zip(xy[valid], disparity[valid]):
-        yield x, y, -P2[0, 3] / d
+    # Prefer small residuals and locally supported disparities. Avoid discarding
+    # isolated measurements or smoothing across genuine depth boundaries.
+    xy, disparity, dy = xy[valid], disparity[valid], dy[valid]
+    quality = 1 / (1 + (dy / tolerance)**2)
+    if not check_board:
+        cells = {}
+        for i, (x, y) in enumerate(xy):
+            cells.setdefault((int(x // 40), int(y // 40)), []).append(i)
+        for i, (x, y) in enumerate(xy):
+            neighbours = cells[int(x // 40), int(y // 40)]
+            if len(neighbours) < 5:
+                continue
+            nearby = disparity[neighbours]
+            median = np.median(nearby)
+            mad = np.median(abs(nearby - median))
+            delta = abs(disparity[i] - median)
+            if delta > max(4., .15 * median, 5 * mad) and np.sum(
+                    abs(nearby - disparity[i]) < max(2., .05 * disparity[i])) == 1:
+                quality[i] = 0
+            elif delta > max(2., .05 * median):
+                quality[i] *= .65
+    for i in np.argsort(-quality, kind="stable"):
+        if quality[i] > 0:
+            point = (*xy[i], -P2[0, 3] / disparity[i])
+            yield (*point, quality[i]) if confidence else point
+
+
+def depth_color(z):
+    colors = [(40, 40, 255), (0, 150, 255), (0, 255, 255), (60, 230, 60), (255, 150, 40)]
+    return colors[min(int(z // 500), 4)]
 
 
 def annotate(image, points, limit=50):
@@ -116,9 +147,14 @@ def annotate(image, points, limit=50):
     scale = min(1, 1100 / width, 700 / height)
     view = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     h, w = view.shape[:2]
-    boxes = []
-    for x, y, z in points:
+    boxes, markers = [], []
+    for x, y, z, *confidence in points:
         u, v = round(x * scale), round(y * scale)
+        markers.append((u, v, z))
+        suffix = f",{confidence[0]:.3f}" if confidence else ""
+        print(f"{x:.1f},{y:.1f},{z:.1f}{suffix}")
+        if len(boxes) >= limit:
+            continue
         label = f"{z:.0f} mm"
         length = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, .5, 1)[0][0]
         a = u + 7 if u + length + 16 < w else u - length - 15
@@ -131,13 +167,11 @@ def annotate(image, points, limit=50):
         cv2.rectangle(view, (a, b), (a + length + 8, b + 23), (20, 20, 20), -1)
         cv2.putText(view, label, (a + 4, b + 17), cv2.FONT_HERSHEY_SIMPLEX,
                     .5, (255, 255, 255), 1, cv2.LINE_AA)
-        cv2.circle(view, (u, v), 5, (0, 0, 0), -1)
-        cv2.circle(view, (u, v), 4, (0, 255, 255), -1)
-        print(f"{x:.1f},{y:.1f},{z:.1f}")
-        if len(boxes) == limit:
-            break
-    print(f"{len(boxes)} depth labels", file=sys.stderr)
-    if not boxes:
+    for u, v, z in reversed(markers):
+        cv2.circle(view, (u, v), 3, (0, 0, 0), -1)
+        cv2.circle(view, (u, v), 2, depth_color(z), -1)
+    print(f"{len(markers)} measurements, {len(boxes)} labels", file=sys.stderr)
+    if not markers:
         cv2.putText(view, "No depth matches", (10, 30), 0, .7, (0, 200, 255), 2)
     return view
 
@@ -152,6 +186,8 @@ def main():
     parser.add_argument("--calibration", default="calibration.npz")
     parser.add_argument("--features", type=int, default=3500, help="ORB features per view per scale (3500)")
     parser.add_argument("--points", type=int, default=50, help="Maximum nonoverlapping labels (50)")
+    parser.add_argument("--confidence", action="store_true", help="Append match quality score to CSV")
+    parser.add_argument("--dense", metavar="PNG", help="Save experimental rectified SGBM heatmap")
     args = parser.parse_args()
     if args.features < 2 or args.points < 1:
         parser.error("Use at least two features and one point")
@@ -174,8 +210,13 @@ def main():
             else:
                 # Original archives expect preassembled left-first pairs.
                 left, right = np.hsplit(frame, 2)
-            print("left_x_px,left_y_px,rectified_depth_mm")
-            view = annotate(left, depths(left, right, cal, args.features, args.check_board), args.points)
+            print("left_x_px,left_y_px,rectified_depth_mm" + (",confidence" if args.confidence else ""))
+            points = depths(left, right, cal, args.features, args.check_board, args.confidence)
+            view = annotate(left, points, args.points)
+            if args.dense:
+                from dense_depth import heatmap
+                if not cv2.imwrite(args.dense, heatmap(left, right, cal)):
+                    parser.error("Could not save heatmap")
         if args.output:
             if not cv2.imwrite(args.output, view):
                 parser.error("Could not save preview")

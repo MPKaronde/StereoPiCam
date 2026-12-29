@@ -68,9 +68,9 @@ def fit_view(objects, points, raw_size, offset):
     return K, D
 
 
-def fit_stage(images, side, grid, raw_size, trim, args, parser):
+def read_stage(images, side, raw_size, trim, args, parser):
     width = raw_size[0] // 2 - trim
-    points = []
+    points = {}
     for path in images:
         frame = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
         if frame is None or frame.shape[::-1] != raw_size:
@@ -83,10 +83,10 @@ def fit_stage(images, side, grid, raw_size, trim, args, parser):
             if not cv2.imwrite(str(target), preview):
                 parser.error(f"Cannot save {target}")
         if pts is not None:
-            points.append(pts)
+            points[path] = pts
     if len(points) < 3:
         parser.error(f"Need at least 3 usable {'right' if side else 'left'} shots")
-    return fit_view([grid] * len(points), points, raw_size, side * (raw_size[0] - width))
+    return points
 
 
 def main():
@@ -97,11 +97,16 @@ def main():
     parser.add_argument("--square_size", type=float, default=20.0, help="Square edge in mm (default 20)")
     parser.add_argument("--board", nargs=2, type=int, default=(9, 6),
                         metavar=("COLS", "ROWS"), help="Inner corners (default 9 6)")
-    parser.add_argument("--output", default="calibration.npz")
+    parser.add_argument("--joint", action="store_true", help="Benchmark shared lens on precise shots")
+    parser.add_argument("--output", help="Default calibration.npz or calibration_joint.npz")
     parser.add_argument("--trim", type=int, help="Pixels removed on each side of seam (default 5%% of frame width)")
     parser.add_argument("--preview", help="Save first upright cropped pair for inspection")
     parser.add_argument("--debug-dir", type=Path, help="Save annotated detection results for every shot")
     args = parser.parse_args()
+    if args.joint and not args.left_images:
+        parser.error("--joint requires both independent stages")
+    if not args.output:
+        args.output = "calibration_joint.npz" if args.joint else "calibration.npz"
     if bool(args.left_images) != bool(args.right_images):
         parser.error("Supply both --left-images and --right-images")
     if not np.isfinite(args.square_size) or args.square_size <= 0 or min(args.board) < 3:
@@ -125,8 +130,8 @@ def main():
             if raw_size[0] % 2 or not 0 <= trim < raw_size[0] // 2:
                 parser.error("Invalid frame width or trim")
             if args.left_images:
-                K1, D1 = fit_stage(args.left_images, 0, grid, raw_size, trim, args, parser)
-                K2, D2 = fit_stage(args.right_images, 1, grid, raw_size, trim, args, parser)
+                first = read_stage(args.left_images, 0, raw_size, trim, args, parser)
+                second = read_stage(args.right_images, 1, raw_size, trim, args, parser)
         elif frame.shape[::-1] != raw_size:
             parser.error(f"{path}: resolution changed")
         try:
@@ -159,7 +164,18 @@ def main():
     if len(left) < 3:
         parser.error("Need at least 3 usable stereo frames. Aim for 15–25 varied poses.")
     objects = [grid] * len(left)
-    if not args.left_images:
+    if args.joint:
+        from joint_calibration import benchmark
+        try:
+            benchmark(first, second, dict(zip(paths, zip(left, right))), grid, raw_size,
+                      size, trim, args.output)
+        except (ValueError, ImportError, cv2.error) as exc:
+            parser.error(str(exc))
+        return
+    if args.left_images:
+        K1, D1 = fit_view([grid] * len(first), list(first.values()), raw_size, 0)
+        K2, D2 = fit_view([grid] * len(second), list(second.values()), raw_size, raw_size[0] - size[0])
+    else:
         K1, D1 = fit_view(objects, left, raw_size, 0)
         K2, D2 = fit_view(objects, right, raw_size, raw_size[0] - size[0])
     rms, _, _, _, _, R, T, _, _ = cv2.stereoCalibrate(

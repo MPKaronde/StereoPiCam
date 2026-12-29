@@ -25,9 +25,15 @@ def main():
     parser.add_argument("--trim", type=int, help="Override seam trim in pixels per side")
     parser.add_argument("--live", choices=["web", "monitor"], help="Preview before and during capture")
     parser.add_argument("--precise", action="store_true", help="Collect left, right, then stereo stages")
+    parser.add_argument("--joint", action="store_true", help="Fit and benchmark a shared physical lens")
+    parser.add_argument("--run-dir", type=Path, help="Specific precise retry directory")
     parser.add_argument("--shots", type=int, help="Shots per stage (default 20, or 25 with --precise)")
     parser.add_argument("--interval", type=float, default=3, help="Seconds between shots (default 3)")
     args = parser.parse_args()
+    if args.run_dir and not (args.retry and args.precise):
+        parser.error("--run-dir requires --precise --retry")
+    if args.joint and not args.precise:
+        parser.error("--joint requires --precise")
     if args.shots is None:
         args.shots = 25 if args.precise else 20
     if args.shots < 3:
@@ -41,9 +47,15 @@ def main():
     folder = Path("calibration")
     folder.mkdir(exist_ok=True)
     options = [] if args.trim is None else ["--trim", str(args.trim)]
+    if args.joint:
+        try:
+            from scipy.optimize import least_squares
+        except ImportError:
+            parser.error("Install SciPy first: sudo apt install python3-scipy")
+        options.append("--joint")
     if args.precise:
         if args.retry:
-            directory = max(folder.glob("precise_*"), default=None)
+            directory = args.run_dir or max((p for p in folder.glob("precise_*") if p.is_dir()), default=None)
             if directory is None:
                 parser.error("No precise runs found")
         else:
@@ -74,7 +86,8 @@ def main():
 
     print(f"Calibrating with {len(paths)} stereo shots. Inspect {folder / 'debug'} for results.", flush=True)
     script = Path(__file__).with_name("calibration.py")
-    return subprocess.call([sys.executable, str(script), "--preview", "crops.png",
+    preview = folder / "joint_crops.png" if args.joint else "crops.png"
+    return subprocess.call([sys.executable, str(script), "--preview", str(preview),
                             "--debug-dir", str(folder / "debug"), *map(str, paths), *options])
 
 

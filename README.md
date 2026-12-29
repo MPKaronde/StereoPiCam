@@ -1,6 +1,6 @@
 # StereoPiCam
 
-Estimate depth at selected points in a scene using one Raspberry Pi Camera Module 3 and a stereo mirror assembly. After calibration, run `python3 stereo_vision.py` to capture one stereo pair and display the left image with up to 50 yellow markers and depth labels in millimeters. Press any key in the window to close it.
+Estimate depth at selected points in a scene using one Raspberry Pi Camera Module 3 and a stereo mirror assembly. After calibration, run `python3 stereo_vision.py` to capture one stereo pair and display the left image with depth-colored markers and up to 50 labels in millimeters. Press any key in the window to close it.
 
 ## Set up the Raspberry Pi
 
@@ -59,6 +59,29 @@ Open [the preview](http://127.0.0.1:8080/). Press Enter **in SSH before each sta
 The stage names refer to upright image halves before automatic camera ordering. All 75 full-resolution frames are saved under `calibration/precise_<timestamp>/`. After capture, the script fits each side from its own shots, then holds those intrinsics fixed while fitting the stereo geometry. Check the run's `debug/` folder for detections. Success replaces `calibration.npz`. Back it up first to compare against the previous fit.
 
 Use `python3 calibration_sequence.py --precise --retry` to refit the latest precise run. Repeat any custom `--trim` setting. Ordinary `--retry` still selects only ordinary runs.
+
+### Reuse precise shots for a shared-lens fit
+
+Install SciPy once on Raspberry Pi OS. Run from the project root with the same Python environment used for capture.
+
+```bash
+sudo apt install python3-scipy
+python3 calibration_sequence.py --precise --retry --joint
+```
+
+This reads the latest `calibration/precise_*` folder without opening the camera. Use `--run-dir calibration/precise_YYYYMMDD_HHMMSS_ffffff` to select another precise run. Repeat any custom `--trim`. The input must contain the original `left_board*.png`, `right_board*.png` and `stereo_board*.png` files. At least three accepted frames per individual side and eight accepted stereo pairs are required. Omit `--retry` for a new collection.
+
+The command writes **calibration_joint.npz** and **calibration_joint.csv** in the working directory. Repeating it replaces those files. The original `calibration.npz` and source images stay unchanged. The default for stereo vision remains `calibration.npz`, so explicitly select the new archive.
+
+```bash
+python3 stereo_vision.py --save-pair scene.png
+python3 stereo_vision.py scene.png --output original.png > original.csv
+python3 stereo_vision.py scene.png --calibration calibration_joint.npz --output joint.png --confidence > joint.csv
+```
+
+The joint fit shares focal lengths, principal point and distortion in full-sensor coordinates. It optimizes the relative mirror pose and board poses together. Every fourth accepted stereo shot is reserved for comparing the independent and shared fits. The saved fit excludes those shots. Check the validation rows in the CSV for vertical RMS, fraction of usable corners, and error in 3D horizontal checker spacing. Lower errors at comparable coverage are encouraging. These validation images influence model selection, so check absolute depth separately on a new measured target.
+
+The script tries dropping unusually noisy training frames while keeping spatial coverage. It accepts a filtered fit only if validation vertical RMS improves without worse spacing error or coverage. A quadratic correction to vertical mismatch requires at least three validation poses, at least 10% overall improvement and no worse RMS on any validation pose. It leaves horizontal disparity unchanged. Joint vertical tolerance uses the training residuals and is bounded between 1.5 and 3 pixels. Older archives keep 1.5 pixels.
 
 ### Diagnose skipped shots
 
@@ -127,7 +150,9 @@ The matcher enhances local contrast and searches at full and half resolution. It
 
 Diagnostics on stderr show feature counts, mutual matches, vertical alignment, disparity checks and labels. Matches from both scales may cover the same location. Overlapping labels are skipped.
 
-[stereo_vision.py](stereo_vision.py) prints CSV rows for the displayed points. The first two columns are pixel coordinates in the upright cropped left view, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer.
+[stereo_vision.py](stereo_vision.py) prints CSV for every accepted point, including those without a label. The first two columns are pixel coordinates in the upright cropped left view, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer. Use `--confidence` to append a relative score from vertical alignment and local disparity agreement. It is a heuristic, not a probability. Strongly isolated disparity outliers in populated 40-pixel cells are suppressed.
+
+Markers use red below 500 mm, orange up to 1 m, yellow up to 1.5 m, green up to 2 m and blue beyond. Add `--dense heatmap.png` alongside `--output joint.png` to save an experimental reduced-resolution rectified StereoSGBM map in those bands. Black indicates missing or inconsistent disparity. The map has a different coordinate system from the sparse markers and needs good rectification. Border bands and low-texture surfaces can remain black.
 
 ```csv
 left_x_px,left_y_px,rectified_depth_mm
