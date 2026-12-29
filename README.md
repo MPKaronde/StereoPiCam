@@ -1,10 +1,10 @@
 # StereoPiCam
 
-Estimate depth at selected points in a scene using two Raspberry Pi Camera Module 3 cameras. After calibration, run `python3 stereo_vision.py` to capture one stereo pair and display the left image with up to 20 yellow markers and depth labels in millimeters. Press any key in the window to close it.
+Estimate depth at selected points in a scene using one Raspberry Pi Camera Module 3 and a stereo mirror assembly. After calibration, run `python3 stereo_vision.py` to capture one stereo pair and display the left image with up to 20 yellow markers and depth labels in millimeters. Press any key in the window to close it.
 
 ## Set up the Raspberry Pi
 
-Use Raspberry Pi OS and a board that can operate both cameras at once. Mount the cameras side by side, facing the same direction, and keep the mount rigid. The [Hardware](Hardware/) directory contains the enclosure models and dimension drawing.
+Use Raspberry Pi OS and a Pi with a camera connector. Secure the camera and mirrors and keep the mount rigid. The [Hardware](Hardware/) directory contains the enclosure models and dimension drawing.
 
 Run these commands from the repository root using the system Python on the Pi.
 
@@ -14,15 +14,19 @@ sudo apt install python3-picamera2 python3-opencv python3-numpy
 python3 -c 'from picamera2 import Picamera2; print(Picamera2.global_camera_info())'
 ```
 
-Check that both cameras appear before capturing. If you use a virtual environment on the Pi, create it with `--system-site-packages` so it can access the OS camera libraries. A Windows virtual environment cannot be reused on the Pi.
+Check that camera 0 appears before capturing. If you use a virtual environment on the Pi, create it with `--system-site-packages` so it can access the OS camera libraries. A Windows virtual environment cannot be reused on the Pi.
 
 ## Check mirror coverage
 
-Run `python3 test_shot.py` to save camera 0 to `test.png` in the current directory. Each run overwrites the file. To check the other camera separately, run `python3 test_shot.py --camera 1 --output test1.png`.
+Run `python3 test_shot.py` to save camera 0 to `test.png`. This raw 4608 x 2592 image should contain both reflections upside down. Check for obstructions and blur in both views. Keep raw images unchanged. Each run overwrites the same filename.
 
-Inspect all four edges and corners for gaps or visible mirror borders. The unannotated image uses the same 1280 × 720 view and focus as calibration. Only one camera is needed, and no calibration file or display is required.
+## Automatic calibration
 
-## 1. Capture checkerboard pairs
+Run `python3 calibration_sequence.py` for the default 10 × 7 checkerboard with 20 mm squares. Once the camera starts, you have 5 seconds to get in position. The script captures 20 shots spaced 3 seconds apart. Move the board after each capture message and hold it still for the next shot.
+
+The script saves timestamped raw PNGs in `calibration/` and passes only the current run to `calibration.py`. It updates `crops.png` and, on success, `calibration.npz` in the working directory. To retry with a different trim, use the manual calibration command below with the timestamp prefix of that run.
+
+## 1. Capture checkerboard pairs manually
 
 Print a checkerboard, mount it flat, and measure the edge of one printed square in millimeters. Count the **inner corner intersections** across and down. A board with 10 × 7 squares has 9 × 6 inner corners.
 
@@ -31,32 +35,36 @@ mkdir -p pairs
 python3 stereo_vision.py --save-pair pairs/board01.png
 ```
 
-Open the saved image. The physical left camera should provide the left half. If the order is reversed, repeat the capture with `--swap` and include that flag on every subsequent camera command, including live depth estimation. It has no effect on saved input images.
+Each shot contains both views. Aim for **20 to 25 usable shots**. Try five positions around the common field of view at several distances and tilts. Keep all corners away from the blurry center seam. Capture extra shots if the board is clipped or blurred.
 
-Capture 15–25 pairs using a different filename each time. Reusing a filename overwrites it. To collect another 14 pairs in Bash, reposition the board before each keypress and hold it still until the command finishes.
+To collect another 24 shots in Bash, reposition the board before pressing Enter and hold it still until capture finishes.
 
 ```bash
-for i in {02..15}; do
+for i in {02..25}; do
     read -r -p "Press Enter to capture board$i "
     python3 stereo_vision.py --save-pair "pairs/board$i.png"
 done
 ```
 
-Vary distance, tilt, and position across the frame. Keep the entire checkerboard visible to both cameras, including a clear border. Avoid glare and motion blur. The cameras request frames concurrently without hardware synchronization, so use a stationary scene.
+Vary distance, tilt, and position across the frame. Keep the entire checkerboard visible in both reflections, including a clear border. Avoid glare and motion blur. Both views come from the same exposure.
 
 ## 2. Calibrate
 
 The default checkerboard has 10 columns × 7 rows of 20 mm squares (9 × 6 inner corners). In [Calib.io](https://calib.io/pages/camera-calibration-pattern-generator), use a 297 × 210 mm board for A4 landscape and print at 100% scale.
 
 ```bash
-python3 calibration.py pairs/board*.png
+python3 calibration.py --preview crops.png pairs/board*.png
 ```
+
+Inspect `crops.png` for two upright views of the first shot, shown in sensor order after rotation. Calibration rotates each raw image 180 degrees, splits at the midpoint and removes 5% of the full width from **each** side of the seam (230 px per side at full resolution). This is a starting estimate. If blur remains, rerun calibration with e.g. `--trim 300`. Use a smaller trim if useful board corners are being cut off. The original shots can be reused.
+
+Calibration determines left/right order from the fitted horizontal translation and saves it with the crop. Compare the reported vertical RMS across shots. Large outliers merit inspection, especially if errors approach the 1.5 px vertical matching tolerance. Check poses and coverage if errors are consistently high.
 
 If your printed squares differ, pass the measured edge length in millimeters with `--square_size`. Use `--board COLS ROWS` to change the inner corner counts.
 
-[calibration.py](calibration.py) skips pairs where either view lacks a detected board and requires at least three usable pairs. It estimates each lens's intrinsics and distortion, then the rotation and translation between the cameras. This accounts for small mounting differences. The default output is `calibration.npz`. Use `--output rig.npz` to keep a separate calibration.
+[calibration.py](calibration.py) skips pairs where either view lacks a detected board and requires at least three usable pairs. It estimates intrinsics and distortion for each virtual view, then the rotation and translation between the cameras. This accounts for small mounting differences. The default output is `calibration.npz`. Use `--output rig.npz` to keep a separate calibration.
 
-Check the reported baseline against the approximate physical distance between lens centers. The stereo RMS measures reprojection error in pixels. Lower is generally better, but validate depth separately with a textured target at several measured distances. An incorrect square size scales both baseline and depth even when RMS looks good.
+Check the reported baseline against the approximate expected separation of the virtual camera centers. The stereo RMS measures reprojection error in pixels. Lower is generally better, but validate depth separately with a textured target at several measured distances. An incorrect square size scales both baseline and depth even when RMS looks good.
 
 ## 3. Measure depth
 
@@ -73,7 +81,7 @@ python3 stereo_vision.py scene.png --calibration rig.npz --output preview.png
 
 To save an unannotated scene for replay, run `python3 stereo_vision.py --save-pair scene.png`. This mode exits immediately after saving and needs no calibration. File processing and calibration also work off the Pi with Python, NumPy, and OpenCV installed.
 
-[stereo_vision.py](stereo_vision.py) prints CSV rows for the displayed points. The first two columns are pixel coordinates in the original left image, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer.
+[stereo_vision.py](stereo_vision.py) prints CSV rows for the displayed points. The first two columns are pixel coordinates in the upright cropped left view, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer.
 
 ```csv
 left_x_px,left_y_px,rectified_depth_mm
@@ -82,9 +90,9 @@ left_x_px,left_y_px,rectified_depth_mm
 
 ## Capture settings and troubleshooting
 
-- **Resolution and focus.** Calibration capture uses 1280 × 720 per camera, producing a 2560 × 720 pair. Live capture uses the saved per-camera resolution. Both modes use manual lens position 1.0, approximately one meter. See the [Picamera2 manual](https://pip-assets.raspberrypi.com/categories/786-raspberry-pi-camera-module-3/documents/RP-008156-DS-7-picamera2-manual.pdf#page=31). Recalibrate after changing focus, resolution, crop, camera order, or mounting.
+- **Resolution and focus.** Capture uses a single 4608 x 2592 still at manual lens position 1.0, approximately one meter. Recalibrate after moving the mirrors or camera, changing focus, or changing capture settings. Old two-camera archives only support replay of their original side-by-side files. Make a fresh mirror calibration for live use.
 - **No depth matches.** Try a well-lit, textured scene visible in both views. Blank walls, reflections, and repeating patterns can produce missing or false matches. Check camera order and calibration if the problem persists.
 - **Unexpected depths.** The script matches ORB features and checks that corresponding rectified points lie on nearly the same horizontal line. Depth equals focal length in pixels times baseline in millimeters divided by horizontal disparity in pixels. Small disparities make distant estimates sensitive to pixel errors. Individual matches can still be wrong.
-- **Resolution error.** Use the original side-by-side frames at the calibration resolution. Cropping or resizing one view changes the geometry.
+- **Resolution error.** Use raw frames at the original calibration resolution. Do not manually rotate, crop or resize them.
 
 Synthetic tests exercised calibration, depth estimation, and annotation. Physical camera capture, desktop display, and measurement accuracy still need verification on the assembled Pi rig.

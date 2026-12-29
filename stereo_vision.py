@@ -1,32 +1,10 @@
-"""Show sparse depth on the left image from two Pi Camera Module 3 cameras."""
+"""Show sparse depth on the left image from one Pi Camera Module 3 and mirrors."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
-import time
-
 import cv2
 import numpy as np
 
-def capture_pair(size, swap):
-    from picamera2 import Picamera2
-    from libcamera import controls
-
-    with ExitStack() as stack:
-        cameras = []
-        for index in ((1, 0) if swap else (0, 1)):
-            camera = Picamera2(index)
-            stack.callback(camera.close)
-            config = camera.create_preview_configuration(
-                main={"size": size, "format": "RGB888"},  # BGR in NumPy
-                controls={"AfMode": controls.AfModeEnum.Manual, "LensPosition": 1.0},
-                queue=False)
-            camera.configure(config)
-            camera.start()
-            cameras.append(camera)
-        time.sleep(1)  # Let exposure and white balance settle.
-        # Request both frames together. The sensors are not hardware synchronized.
-        with ThreadPoolExecutor(2) as pool:
-            return tuple(pool.map(lambda cam: cam.capture_array(), cameras))
+from mirrors import split_views
+from test_shot import capture_frame
 
 
 def depths(left, right, cal):
@@ -98,26 +76,30 @@ def annotate(image, points):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("image", nargs="?", help="Optional side-by-side image")
-    source.add_argument("--save-pair", metavar="PNG", help="Capture a calibration pair and exit")
-    parser.add_argument("--swap", action="store_true", help="Use camera 1 as left")
+    source.add_argument("image", nargs="?", help="Optional raw mirror frame")
+    source.add_argument("--save-pair", metavar="PNG", help="Save a raw mirror frame and exit")
     parser.add_argument("--output", help="Save annotated preview instead of opening a window")
     parser.add_argument("--calibration", default="calibration.npz")
     args = parser.parse_args()
     try:
         if args.save_pair:
-            pair = capture_pair((1280, 720), args.swap)
-            if not cv2.imwrite(args.save_pair, np.hstack(pair)):
+            frame = capture_frame()
+            if not cv2.imwrite(args.save_pair, frame):
                 parser.error("Could not save calibration image")
             return
         with np.load(args.calibration) as cal:
-            if args.image:
-                frame = cv2.imread(args.image)
-                if frame is None or frame.shape[1] % 2:
-                    parser.error("Expected a readable, even-width stereo image")
-                left, right = np.hsplit(frame, 2)
+            if "raw_size" not in cal and not args.image:
+                parser.error("Recalibrate with raw mirror shots before live capture")
+            frame = cv2.imread(args.image) if args.image else capture_frame()
+            if frame is None:
+                parser.error("Could not read input image")
+            if "raw_size" in cal:
+                if frame.shape[:2][::-1] != tuple(cal["raw_size"]):
+                    parser.error("Raw resolution differs from calibration")
+                left, right = split_views(frame, int(cal["trim"]), bool(cal["swap"]))
             else:
-                left, right = capture_pair(tuple(map(int, cal["size"])), args.swap)
+                # Original archives expect preassembled left-first pairs.
+                left, right = np.hsplit(frame, 2)
             print("left_x_px,left_y_px,rectified_depth_mm")
             view = annotate(left, depths(left, right, cal))
         if args.output:
