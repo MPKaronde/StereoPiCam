@@ -105,6 +105,11 @@ def main():
     args = parser.parse_args()
     if args.joint and not args.left_images:
         parser.error("--joint requires both independent stages")
+    if args.joint:
+        try:
+            from joint_calibration import benchmark
+        except ImportError as exc:
+            parser.error(f"Joint calibration import failed: {exc}. Check the project files before retrying.")
     if not args.output:
         args.output = "calibration_joint.npz" if args.joint else "calibration.npz"
     if bool(args.left_images) != bool(args.right_images):
@@ -165,7 +170,6 @@ def main():
         parser.error("Need at least 3 usable stereo frames. Aim for 15–25 varied poses.")
     objects = [grid] * len(left)
     if args.joint:
-        from joint_calibration import benchmark
         try:
             benchmark(first, second, dict(zip(paths, zip(left, right))), grid, raw_size,
                       size, trim, args.output)
