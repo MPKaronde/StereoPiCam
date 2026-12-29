@@ -1,11 +1,62 @@
 """Calibrate from raw single-camera mirror frames."""
 import argparse
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 
 from mirrors import split_views
+
+
+def detect_board(view, board):
+    # Smaller images suppress sensor noise and limit peak memory on the Pi.
+    h, w = view.shape
+    for limit in (1200, 2000):
+        scale = min(1, limit / max(h, w))
+        small = cv2.resize(view, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        flags = cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE
+        ok, pts = cv2.findChessboardCornersSB(small, board, flags=flags)
+        if not ok:
+            ok, pts = cv2.findChessboardCorners(small, board)
+        if ok:
+            pts[:] = (pts + .5) / scale - .5
+            spacing = np.linalg.norm(np.diff(pts.reshape(-1, board[0], 2), axis=1), axis=2)
+            radius = int(np.clip(np.median(spacing) / 4, 2, 10))
+            return cv2.cornerSubPix(view, pts, (radius, radius), (-1, -1),
+                                    (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, .01))
+        if scale == 1:
+            break
+    return None
+
+
+def inspect_view(view, board, start, width, debug):
+    pts = detect_board(view, board)
+    if pts is None:
+        # Retain the original full-resolution search for small, distant boards.
+        ok, corners = cv2.findChessboardCornersSB(view[:, start:start + width], board)
+        if ok:
+            pts = corners.reshape(-1, 1, 2)
+            pts[:, 0, 0] += start
+    status = "no full grid"
+    if pts is not None:
+        pts = pts.reshape(-1, 1, 2)
+        x = pts[:, 0, 0]
+        status = "OK" if np.all((x >= start) & (x < start + width)) else "corners in trim"
+    preview = None
+    if debug:
+        scale = min(1, 720 / view.shape[0])
+        preview = cv2.cvtColor(cv2.resize(view, None, fx=scale, fy=scale), cv2.COLOR_GRAY2BGR)
+        if width < view.shape[1]:
+            edge = round((start or width) * scale)
+            cv2.line(preview, (edge, 0), (edge, preview.shape[0]), (0, 0, 255), 2)
+        if pts is not None:
+            cv2.drawChessboardCorners(preview, board, pts * scale, True)
+        cv2.putText(preview, status, (8, 26), 0, .7, (0, 255, 255), 2)
+    if status != "OK":
+        return None, status, preview
+    pts[:, 0, 0] -= start
+    return pts, status, preview
 
 
 def fit_view(objects, points, raw_size, offset):
@@ -25,11 +76,14 @@ def main():
     parser.add_argument("--output", default="calibration.npz")
     parser.add_argument("--trim", type=int, help="Pixels removed on each side of seam (default 5%% of frame width)")
     parser.add_argument("--preview", help="Save first upright cropped pair for inspection")
+    parser.add_argument("--debug-dir", type=Path, help="Save annotated detection results for every shot")
     args = parser.parse_args()
     if not np.isfinite(args.square_size) or args.square_size <= 0 or min(args.board) < 3:
         parser.error("Use a positive square size and at least 3 inner corners per axis")
 
     cols, rows = args.board
+    if args.debug_dir:
+        args.debug_dir.mkdir(parents=True, exist_ok=True)
     grid = np.zeros((cols * rows, 3), np.float32)
     grid[:, :2] = np.mgrid[:cols, :rows].T.reshape(-1, 2) * args.square_size
     left, right = [], []
@@ -52,10 +106,16 @@ def main():
             if not cv2.imwrite(args.preview, np.hstack((a, b))):
                 parser.error("Cannot save preview")
         size = a.shape[::-1]
-        ok1, p = cv2.findChessboardCornersSB(a, (cols, rows))
-        ok2, q = cv2.findChessboardCornersSB(b, (cols, rows))
-        if not (ok1 and ok2):
-            print(f"Skipping {path}: board missing in one or both views")
+        # Keep the white border available during detection, even inside the trim.
+        full_a, full_b = split_views(frame, 0) if trim else (a, b)
+        p, sa, da = inspect_view(full_a, (cols, rows), 0, size[0], args.debug_dir)
+        q, sb, db = inspect_view(full_b, (cols, rows), trim, size[0], args.debug_dir)
+        print(f"{path}: upright left: {sa}, right: {sb}", flush=True)
+        if args.debug_dir:
+            target = args.debug_dir / (Path(path).stem + ".jpg")
+            if not cv2.imwrite(str(target), np.hstack((da, db))):
+                parser.error(f"Cannot save {target}")
+        if p is None or q is None:
             continue
         # Nearly parallel cameras can detect opposite ends of the board first.
         if np.dot((p[-1] - p[0]).ravel(), (q[-1] - q[0]).ravel()) < 0:
@@ -64,6 +124,7 @@ def main():
         left.append(p)
         right.append(q)
 
+    print(f"Accepted {len(left)}/{len(args.images)} shots", flush=True)
     if len(left) < 3:
         parser.error("Need at least 3 usable stereo frames. Aim for 15–25 varied poses.")
     objects = [grid] * len(left)
@@ -84,7 +145,7 @@ def main():
     for path, a, b in zip(paths, left, right):
         u = cv2.undistortPoints(a, K1, D1, R=r1, P=p1)
         v = cv2.undistortPoints(b, K2, D2, R=r2, P=p2)
-        dy = u[:, 0, 1] - v[:, 0, 1]
+        dy = u.reshape(-1, 2)[:, 1] - v.reshape(-1, 2)[:, 1]
         print(f"{path}: vertical RMS {np.sqrt(np.mean(dy**2)):.2f} px")
     print(f"Trim {trim} px per side, swap upright halves: {swap}")
     np.savez(args.output, raw_size=raw_size, trim=trim, swap=swap,

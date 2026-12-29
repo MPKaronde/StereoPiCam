@@ -26,6 +26,14 @@ Run `python3 calibration_sequence.py` for the default 10 × 7 checkerboard with 
 
 The script saves timestamped raw PNGs in `calibration/` and passes only the current run to `calibration.py`. It updates `crops.png` and, on success, `calibration.npz` in the working directory. To retry with a different trim, use the manual calibration command below with the timestamp prefix of that run.
 
+### Diagnose skipped shots
+
+Run `python3 calibration_sequence.py --retry` to reprocess the latest timestamped sequence without using the camera. Check `calibration/debug/` for annotated JPEGs. Each shows both upright halves before automatic swapping. Red lines mark the seam crop. A retry refreshes the previews for that run.
+
+- **No full grid** means the detector could not identify the complete pattern in that reflection. Check for 9 × 6 inner corners, a clear white border, sharp focus, and glare. Try moving closer if the board occupies only a small part of the frame.
+- **Corners in trim** means the grid was detected but some corners fall in the excluded strip. If they look sharp, try `python3 calibration_sequence.py --retry --trim 100`. Avoid including the blurry seam.
+- **OK** must appear on both sides for the shot to count. For manually selected frames add `--debug-dir calibration/debug` to the calibration command.
+
 ## 1. Capture checkerboard pairs manually
 
 Print a checkerboard, mount it flat, and measure the edge of one printed square in millimeters. Count the **inner corner intersections** across and down. A board with 10 × 7 squares has 9 × 6 inner corners.
