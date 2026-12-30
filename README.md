@@ -152,7 +152,7 @@ To save an unannotated scene for replay, run `python3 stereo_vision.py --save-pa
 
 The matcher enhances local contrast and searches at full and half resolution. It requests up to 3,500 ORB features per view at each scale. Use `python3 stereo_vision.py --features 5000 --points 75 --output result.png` to search more features and allow more labels. More features increase processing time on the Pi. The label limit cannot create matches in a blank area.
 
-Diagnostics on stderr show feature counts, mutual matches, vertical alignment, disparity checks and labels. Matches from both scales may cover the same location. Overlapping labels are skipped.
+ORB candidates are selected across a 6 × 6 grid so textured areas share the feature budget. The terminal reports counts for nine regions of the upright left image, combining both scales. Compare tracked and aligned counts. Many tracked points with few aligned points and a large signed median dy suggest local rectification error. A low initial feature count suggests little usable texture. The disparity column precedes local outlier filtering. Overlapping labels are skipped.
 
 [stereo_vision.py](stereo_vision.py) prints CSV for every accepted point, including those without a label. The first two columns are pixel coordinates in the upright cropped left view, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer. Use `--confidence` to append a relative score from vertical alignment and local disparity agreement. It is a heuristic, not a probability. Strongly isolated disparity outliers in populated 40-pixel cells are suppressed.
 

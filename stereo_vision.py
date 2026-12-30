@@ -8,17 +8,37 @@ from mirrors import split_views, vertical_basis
 from test_shot import capture_frame
 
 
-def feature_pairs(left, right, features, scale):
-    detector = cv2.ORB_create(nfeatures=features, fastThreshold=10)
+def regions(points, size, n=3):
+    cells = np.clip((points * n / size).astype(int), 0, n - 1)
+    return cells[:, 1] * n + cells[:, 0]
+
+
+def feature_pairs(left, right, features, scale, coverage=None):
+    detector = cv2.ORB_create(nfeatures=features * 3, fastThreshold=10)
     contrast = cv2.createCLAHE(clipLimit=2, tileGridSize=(8, 8))
 
     def extract(image):
         if scale < 1:
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        return detector.detectAndCompute(contrast.apply(image), None)
+        image = contrast.apply(image)
+        keys = detector.detect(image, None)
+        if len(keys) > features:
+            # Pick strong corners from each tile before filling unused slots.
+            ids = regions(np.float32([k.pt for k in keys]), image.shape[::-1], 6)
+            counts = [0] * 36
+            ranked = []
+            for i in sorted(range(len(keys)), key=lambda i: -keys[i].response):
+                cell = ids[i]
+                ranked.append((counts[cell], -keys[i].response, i))
+                counts[cell] += 1
+            keys = [keys[i] for _, _, i in sorted(ranked)[:features]]
+        return detector.compute(image, keys)
 
     a, da = extract(left)
     b, db = extract(right)
+    if coverage is not None and a:
+        locations = (np.float32([k.pt for k in a]) + .5) / scale - .5
+        coverage += np.bincount(regions(locations, left.shape[::-1]), minlength=9)
     pairs = []
     if da is not None and db is not None and len(db) >= 2:
         matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
@@ -96,12 +116,14 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
         if (xy[-1] - xy[0]) @ (uv[-1] - uv[0]) < 0:
             uv = uv[::-1]
     else:
-        matches = feature_pairs(left, right, features, 1)
-        matches.extend(feature_pairs(left, right, features, .5))
+        coverage = np.zeros(9, dtype=int)
+        matches = feature_pairs(left, right, features, 1, coverage)
+        matches.extend(feature_pairs(left, right, features, .5, coverage))
         if not matches:
             return
         matches.sort(key=lambda item: item[0])
         xy, uv = np.float32([pair for _, pair in matches]).transpose(1, 0, 2)
+        mutual = np.bincount(regions(xy, size), minlength=9)
         xy, uv = refine_matches(left, right, xy, uv)
     if not len(xy):
         return
@@ -120,6 +142,17 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
     aligned = np.abs(dy) <= tolerance
     valid = aligned & (disparity >= 1) & np.isfinite(disparity)
     print(f"{aligned.sum()} vertically aligned, {valid.sum()} pass disparity", file=sys.stderr)
+    if not check_board:
+        area = regions(xy, size)
+        print("Left view: features / mutual / tracked / aligned / pass disparity / median dy (px)",
+              file=sys.stderr)
+        for i in range(9):
+            here = area == i
+            offsets = dy[here & finite]
+            median = f"{np.median(offsets):+.1f}" if len(offsets) else "--"
+            name = ("top", "middle", "bottom")[i // 3] + "-" + ("left", "center", "right")[i % 3]
+            print(f"{name:13} {coverage[i]} / {mutual[i]} / {here.sum()} / "
+                  f"{aligned[here].sum()} / {valid[here].sum()} / {median}", file=sys.stderr)
     if check_board:
         # Include vertical outliers in diagnostics to avoid hiding calibration errors.
         for name, ids in zip(("left", "center", "right"), np.array_split(xy[:, 0].argsort(), 3)):
