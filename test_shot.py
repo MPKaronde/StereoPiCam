@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import time
 
 import cv2
+from mirrors import upright_view
 
 
 SENSOR_SIZE = (4608, 2592)
@@ -39,9 +40,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", type=int, default=0, help="Camera index (default 0)")
     parser.add_argument("--output", default="test.png", help="Image path (default test.png)")
+    parser.add_argument("--raw", action="store_true", help="Save the original sensor frame for replay")
     args = parser.parse_args()
 
     frame = capture_frame(args.camera)
+    if not args.raw:
+        frame = upright_view(frame)
     if not cv2.imwrite(args.output, frame):
         parser.error(f"Could not save {args.output}")
     print(f"Saved camera {args.camera} to {args.output}")

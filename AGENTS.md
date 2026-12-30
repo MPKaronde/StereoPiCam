@@ -10,6 +10,8 @@ Keep the basic workflow usable on Raspberry Pi OS with one Camera Module 3 and t
 
 ## Geometry and data contracts
 
+- The 65% enclosure uses `BOTTOM_CROP` in `mirrors.py` to hide the bottom 20% after rotation. Keep raw sequence frames intact. The stored `size` height controls the crop on replay. Bottom cropping preserves the upright pixel origin.
+
 - Capture a single raw 4608 x 2592 still with manual focus via `test_shot.capture_frame`. Keep the raw file unchanged. Focus and camera identity are not recorded.
 - Use `mirrors.split_views` for calibration and inference. Rotate 180 degrees before splitting and trimming the seam. Fit intrinsics in full-frame coordinates and translate the principal point into each crop. Calibration determines whether the upright halves need swapping to get left-first order.
 - Defaults are `--board 9 6 --square_size 20` (10 × 7 squares). Board dimensions are inner corners in column, row order. Square size, translation, baseline, and depth use millimeters. Preserve the `--square_size` spelling.

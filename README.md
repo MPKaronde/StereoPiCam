@@ -18,9 +18,11 @@ Check that camera 0 appears before capturing. If you use a virtual environment o
 
 ## Check mirror coverage
 
-For a continuous view while adjusting the enclosure, connect from your computer with `ssh -L 8080:127.0.0.1:8080 pi@pi`. On the Pi run `python3 view.py` from the project root, then open [the live view](http://127.0.0.1:8080/) on your computer. The 1024 × 576 preview shows the entire upright frame, including the seam and outer edges, without overlays. It saves nothing. Press Ctrl+C in SSH to release the camera before running another capture script.
+For a continuous view while adjusting the enclosure, connect from your computer with `ssh -L 8080:127.0.0.1:8080 pi@pi`. On the Pi run `python3 view.py` from the project root, then open [the live view](http://127.0.0.1:8080/) on your computer. The upright preview hides the bottom 20% to exclude the plastic lip on the 65% enclosure. Use `python3 view.py --full` to inspect all edges. Press Ctrl+C in SSH to release the camera.
 
-Run `python3 test_shot.py` to save camera 0 to `test.png`. This raw 4608 x 2592 image should contain both reflections upside down. Check for obstructions and blur in both views. Keep raw images unchanged. Each run overwrites the same filename.
+Run `python3 test_shot.py` for an upright cropped preview saved as `test.png`. Use `python3 test_shot.py --raw` for a full sensor frame suitable for replay.
+
+**Changing enclosures requires fresh calibration shots.** Calibration and depth processing use the same bottom crop on both reflections. The retained height is 2074 of 2592 pixels at full resolution and 461 of 576 in the live preview. The center seam trim is separate. Calibration sequences and `--save-pair` keep full raw images so the crop can be changed later. Adjust `BOTTOM_CROP` in `mirrors.py` and refit with `--retry` using shots from the same enclosure. Stereo vision honors the height stored in each archive, including older full-height calibrations.
 
 ## Automatic calibration
 
@@ -40,7 +42,7 @@ python3 calibration_sequence.py --live web --shots 50 --interval 3
 
 This example takes about 2 minutes 32 seconds from Enter to the last shot. All capture modes accept `--shots` (minimum 3, default 20) and `--interval` (positive seconds, decimals allowed, default 3). The initial delay stays at 5 seconds. Retry processes all saved shots from the latest sequence.
 
-Open [the preview](http://127.0.0.1:8080/) on your computer. The server listens only on Pi loopback. Keep both reflections of the board outside the central strip between the red lines. Press Enter in SSH to begin the five-second countdown. The 1024 × 576 preview closes after capture. The saved full-resolution frames contain no overlays. Preview speed and shot timing depend on camera and storage throughput.
+Open [the preview](http://127.0.0.1:8080/) on your computer. The server listens only on Pi loopback. Keep both reflections of the board outside the central strip between the red lines. Press Enter in SSH to begin the five-second countdown. The live preview closes after capture. The saved full-resolution frames contain no overlays. Preview speed and shot timing depend on camera and storage throughput.
 
 For a monitor plugged into the Pi, log into the Pi desktop as the same user. From SSH run `DISPLAY=:0 python3 calibration_sequence.py --live monitor` if that desktop uses X display `:0`. If Qt cannot connect, use web mode and open the same URL in the Pi desktop browser. Both modes accept Enter from SSH. Ctrl+C stops capture.
 

@@ -8,9 +8,21 @@ import unittest
 
 import cv2
 import numpy as np
+from mirrors import split_views, upright_view
 
 
 class JointRetryTest(unittest.TestCase):
+    def test_bottom_crop(self):
+        for height, kept in ((2592, 2074), (576, 461)):
+            raw = np.arange(height * 20, dtype=np.int32).reshape(height, 20)
+            upright = raw[::-1, ::-1]
+            np.testing.assert_array_equal(upright_view(raw), upright[:kept])
+            left, right = split_views(raw, 2)
+            np.testing.assert_array_equal(left, upright[:kept, :8])
+            np.testing.assert_array_equal(right, upright[:kept, 12:])
+            legacy, _ = split_views(raw, 2, True, height=height)
+            np.testing.assert_array_equal(legacy, upright[:, 12:])
+
     def test_shared_lens_from_saved_shots(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -27,6 +39,7 @@ class JointRetryTest(unittest.TestCase):
             self.assertEqual(existing.read_bytes(), b"preserve original")
             self.assertIn("validation", (root / "calibration_joint.csv").read_text())
             with np.load(root / "calibration_joint.npz") as cal:
+                self.assertEqual(tuple(cal["size"]), (608, 384))
                 self.assertAlmostEqual(np.linalg.norm(cal["T"]), 60., delta=3.)
                 self.assertFalse(cal["swap"])
                 np.testing.assert_allclose(cal["D1"], cal["D2"])

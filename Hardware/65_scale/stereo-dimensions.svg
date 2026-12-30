@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 936" width="1400" height="936">
+<title>Four-mirror adapter | 65% optical layout</title>
+<desc>Top view. Vertical reflecting surfaces, scaled about the entrance pupil. All dimensions in millimeters.</desc>
+<defs>
+ <marker id="tip" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8" fill="none" stroke="#007b78" stroke-width="1.2"/></marker>
+ <style>
+ text{font-family:Arial,sans-serif;fill:#142f46;font-size:21px}
+ .dim{stroke:#007b78;stroke-width:2;marker-start:url(#tip);marker-end:url(#tip)}
+ .guide{stroke:#94aabb;stroke-width:1.5}
+ .axis{stroke:#829cad;stroke-width:1.5;stroke-dasharray:8 5}
+ .face{stroke:#142f46;stroke-width:7}
+ .num{fill:#007b78;font-size:23px;font-weight:bold}
+ .angle{stroke:#bc4a15;stroke-width:2.5;fill:none}
+ .deg{fill:#bc4a15;font-weight:bold}
+ .small{font-size:18px;fill:#486576}
+ </style>
+</defs>
+<rect width="1400" height="936" fill="white"/>
+<text x="56" y="65" style="font-size:40px;font-weight:bold">Four-mirror adapter  /  65% optical layout</text>
+<text x="58" y="107" class="small">TOP VIEW    •    STANDARD CAMERA MODULE 3    •    ALL LENGTHS IN mm    •    MIRROR FACES VERTICAL</text>
+<path d="M56 134H1344" class="guide"/>
+<path class="axis" d="M65 640H1335 M700 674V237"/>
+<text x="700" y="226" text-anchor="middle" font-weight="bold">↑ Toward scene</text>
+<line class="dim" x1="114.789" y1="183" x2="1285.211" y2="183"/>
+<text class="num" transform="translate(700 172) rotate(0)" text-anchor="middle">101.78 overall span</text>
+<line class="guide" x1="114.789" y1="180" x2="114.789" y2="273.076"/>
+<line class="guide" x1="463.64" y1="645" x2="463.64" y2="736"/>
+<line class="face" x1="463.64" y1="631.927" x2="114.789" y2="283.076"/>
+<line class="face" x1="700" y1="527.875" x2="537.469" y2="408.222"/>
+<line class="dim" x1="697" y1="716" x2="463.64" y2="716"/>
+<text class="num" transform="translate(581.82 706) rotate(0)" text-anchor="middle">20.55</text>
+<line class="guide" x1="463.64" y1="631.927" x2="514.552" y2="581.015"/>
+<line class="guide" x1="114.789" y1="283.076" x2="165.701" y2="232.164"/>
+<line class="dim" x1="509.602" y1="585.965" x2="160.751" y2="237.114"/>
+<text class="num" transform="translate(342.248 404.468) rotate(45)" text-anchor="middle">42.90</text>
+<line class="guide" x1="700" y1="527.875" x2="742.686" y2="469.893"/>
+<line class="guide" x1="537.469" y1="408.222" x2="580.154" y2="350.24"/>
+<line class="dim" x1="738.536" y1="475.53" x2="576.004" y2="355.877"/>
+<text class="num" transform="translate(663.199 407.65) rotate(36.36)" text-anchor="middle">17.55</text>
+<line class="guide" x1="1285.211" y1="180" x2="1285.211" y2="273.076"/>
+<line class="guide" x1="936.36" y1="645" x2="936.36" y2="736"/>
+<line class="face" x1="936.36" y1="631.927" x2="1285.211" y2="283.076"/>
+<line class="face" x1="700" y1="527.875" x2="862.531" y2="408.222"/>
+<line class="dim" x1="703" y1="716" x2="936.36" y2="716"/>
+<text class="num" transform="translate(818.18 706) rotate(0)" text-anchor="middle">20.55</text>
+<line class="axis" x1="936.36" y1="631.927" x2="936.36" y2="397"/>
+<path class="angle" d="M700 403.875 A124 124 0 0 1 799.858 454.361"/>
+<path class="angle" d="M936.36 529.927 A102 102 0 0 1 1008.484 559.802"/>
+<text class="deg" transform="translate(790 390) rotate(0)" text-anchor="middle">53.64°</text>
+<text class="deg" transform="translate(1003 507) rotate(0)" text-anchor="middle">45°</text>
+<line class="guide" x1="550" y1="527.875" x2="690" y2="527.875"/>
+<line class="dim" x1="565" y1="527.875" x2="565" y2="640"/>
+<text class="num" transform="translate(552 584) rotate(-90)" text-anchor="middle">9.75</text>
+<circle cx="700" cy="640" r="8" fill="#142f46"/><text x="700" y="675" text-anchor="middle">Entrance pupil</text>
+<path class="angle" d="M936.36 631.927l112 52h54"/>
+<text x="1118" y="670" class="deg">0.70 forward</text><text x="1118" y="699" class="small">of pupil line</text>
+<rect x="54" y="769" width="1292" height="90" rx="10" fill="#e8f5f4"/>
+<text x="78" y="808" font-weight="bold">CUT LIST</text><text x="78" y="836" class="small">Width × height</text>
+<text x="335" y="821" font-weight="bold">2 inner mirrors</text><text x="520" y="821" class="num">17.55 × 18.20</text>
+<text x="817" y="821" font-weight="bold">2 outer mirrors</text><text x="1002" y="821" class="num">42.90 × 42.90</text>
+<text x="700" y="900" text-anchor="middle" class="small">Align reflective faces to the dark lines. Angles are measured from forward. Allow for adhesive and backing thickness behind each face.</text>
+</svg>

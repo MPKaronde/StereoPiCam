@@ -7,6 +7,7 @@ from threading import Thread
 import cv2
 
 from test_shot import SENSOR_SIZE
+from mirrors import upright_view
 
 
 class PreviewHandler(BaseHTTPRequestHandler):
@@ -43,7 +44,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def live_preview(mode, trim):
+def live_preview(mode, trim, *, full=False):
     if not mode:
         yield None
         return
@@ -60,7 +61,8 @@ def live_preview(mode, trim):
 
     def show(camera, message=None, stage=None):
         yuv = camera.capture_array("lores")
-        view = cv2.rotate(cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420), cv2.ROTATE_180)
+        frame = cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420)
+        view = upright_view(frame, frame.shape[0] if full else None)
         h, w = view.shape[:2]
         margin = round(w * (SENSOR_SIZE[0] // 20 if trim is None else trim) / SENSOR_SIZE[0])
         if stage:

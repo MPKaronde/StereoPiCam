@@ -206,7 +206,9 @@ def main():
             if "raw_size" in cal:
                 if frame.shape[:2][::-1] != tuple(cal["raw_size"]):
                     parser.error("Raw resolution differs from calibration")
-                left, right = split_views(frame, int(cal["trim"]), bool(cal["swap"]))
+                # Replay uses the same upright height that was used during calibration.
+                left, right = split_views(frame, int(cal["trim"]), bool(cal["swap"]),
+                                          height=int(cal["size"][1]))
             else:
                 # Original archives expect preassembled left-first pairs.
                 left, right = np.hsplit(frame, 2)
