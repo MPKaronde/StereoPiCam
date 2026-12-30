@@ -60,6 +60,17 @@ def rectify(points, K, D, rotation, projection):
     return projected[:, :2] / projected[:, 2:]
 
 
+def report_alignment(label, dy, tolerance):
+    finite = dy[np.isfinite(dy)]
+    if not len(finite):
+        print(f"{label}: no finite vertical residuals", file=sys.stderr)
+        return
+    low, median, high = np.percentile(finite, [10, 50, 90])
+    count = np.count_nonzero(abs(finite) <= tolerance)
+    print(f"{label}: signed dy median {median:+.2f} px, 10th–90th {low:+.2f} to "
+          f"{high:+.2f} px, {count}/{len(finite)} within ±{tolerance:.2f} px", file=sys.stderr)
+
+
 def depths(left, right, cal, features=3500, check_board=False, confidence=False):
     size = left.shape[:2][::-1]
     if tuple(cal["size"]) != size:
@@ -69,6 +80,9 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
         K1, D1, K2, D2, size, R, T, flags=cv2.CALIB_ZERO_DISPARITY)
     if P2[0, 3] >= 0:
         raise ValueError("Expected horizontal cameras with the left view first")
+    print(f"Calibration: {size[0]}x{size[1]} per view, baseline {np.linalg.norm(T):.2f} mm, "
+          f"swap={bool(cal.get('swap', False))}, converged={cal.get('converged', 'unknown')}",
+          file=sys.stderr)
 
     left = cv2.cvtColor(left, cv2.COLOR_BGR2GRAY)
     right = cv2.cvtColor(right, cv2.COLOR_BGR2GRAY)
@@ -94,9 +108,15 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
     p = rectify(xy, K1, D1, R1, P1)
     q = rectify(uv, K2, D2, R2, P2)
     disparity, dy = (p.reshape(-1, 2) - q.reshape(-1, 2)).T
+    tolerance = float(cal.get("vertical_limit", 1.5))
+    finite = np.isfinite(disparity) & np.isfinite(dy)
+    print(f"Valid rectified pairs: {finite.sum()}/{len(xy)}, "
+          f"{(finite & (disparity >= 1)).sum()} with disparity >= 1 px before alignment",
+          file=sys.stderr)
+    report_alignment("Rectified", dy, tolerance)
     if "vertical_coeff" in cal:
         dy -= vertical_basis(xy, size) @ cal["vertical_coeff"]
-    tolerance = float(cal.get("vertical_limit", 1.5))
+        report_alignment("After vertical correction", dy, tolerance)
     aligned = np.abs(dy) <= tolerance
     valid = aligned & (disparity >= 1) & np.isfinite(disparity)
     print(f"{aligned.sum()} vertically aligned, {valid.sum()} pass disparity", file=sys.stderr)
