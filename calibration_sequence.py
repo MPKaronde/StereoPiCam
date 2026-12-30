@@ -26,6 +26,8 @@ def main():
     parser.add_argument("--live", choices=["web", "monitor"], help="Preview before and during capture")
     parser.add_argument("--precise", action="store_true", help="Collect left, right, then stereo stages")
     parser.add_argument("--joint", action="store_true", help="Fit and benchmark a shared physical lens")
+    parser.add_argument("--output", type=Path, help="Destination calibration .npz")
+    parser.add_argument("--max-evals", type=int, help="Evaluation budget per joint fit (default 80)")
     parser.add_argument("--run-dir", type=Path, help="Specific precise retry directory")
     parser.add_argument("--shots", type=int, help="Shots per stage (default 20, or 25 with --precise)")
     parser.add_argument("--interval", type=float, default=3, help="Seconds between shots (default 3)")
@@ -47,6 +49,14 @@ def main():
     folder = Path("calibration")
     folder.mkdir(exist_ok=True)
     options = [] if args.trim is None else ["--trim", str(args.trim)]
+    if args.output:
+        if args.output.suffix != ".npz":
+            parser.error("--output must end in .npz")
+        options.extend(["--output", str(args.output)])
+    if args.max_evals is not None:
+        if not args.joint or args.max_evals < 1:
+            parser.error("--max-evals needs --joint and a positive integer")
+        options.extend(["--max-evals", str(args.max_evals)])
     if args.joint:
         try:
             from scipy.optimize import least_squares

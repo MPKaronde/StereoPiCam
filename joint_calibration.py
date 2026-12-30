@@ -27,7 +27,7 @@ def stereo_pose(grid, pairs, size, K1, D1, K2, D2):
     return result[5:7]
 
 
-def solve(stages, grid, raw, size):
+def solve(stages, grid, raw, size, max_evals):
     from scipy.optimize import least_squares
     from scipy.sparse import lil_matrix
 
@@ -78,7 +78,8 @@ def solve(stages, grid, raw, size):
         return np.concatenate(errors)
 
     result = least_squares(residual, x0, jac_sparsity=pattern.tocsr(), x_scale="jac",
-                           loss="soft_l1", f_scale=2, max_nfev=80, ftol=1e-6)
+                           loss="soft_l1", f_scale=2, max_nfev=max_evals, ftol=1e-6)
+    print(f"Joint optimizer: {result.nfev}/{max_evals} evaluations", flush=True)
     if not result.success:
         print("Warning: joint optimizer stopped early:", result.message)
     x = result.x
@@ -151,7 +152,29 @@ def score(rows, correction=None, size=None):
     return np.sqrt(np.mean(dy[good]**2)), np.nanmedian(pitch), good.mean()
 
 
-def benchmark(left, right, pairs, grid, raw, size, trim, output):
+def choose_correction(basis, dy, validation, size):
+    """Try simpler row-dependent errors before a full two-dimensional surface."""
+    if len(validation) < 3 or not len(dy):
+        return None
+    target = .9 * score(validation)[0]
+    best = None
+    for name, columns in (("row linear", [0, 2]), ("row quadratic", [0, 2, 5]),
+                          ("full quadratic", list(range(6)))):
+        design = basis[:, columns]
+        if np.linalg.cond(design) >= 100:
+            continue
+        coeff = np.zeros(6)
+        coeff[columns] = np.linalg.lstsq(design, dy, rcond=None)[0]
+        rms = score(validation, coeff, size)[0]
+        print(f"Trial {name} correction: validation RMS {rms:.2f} px")
+        if rms < target and all(score([row], coeff, size)[0] <= score([row])[0]
+                                for row in validation):
+            best = coeff
+            target = rms
+    return best
+
+
+def benchmark(left, right, pairs, grid, raw, size, trim, output, max_evals=80):
     if len(pairs) < 8:
         raise ValueError("Joint comparison needs at least 8 usable stereo shots")
     test = dict(list(pairs.items())[3::4])
@@ -186,11 +209,11 @@ def benchmark(left, right, pairs, grid, raw, size, trim, output):
     except (ValueError, cv2.error) as exc:
         print("Independent comparison failed:", exc)
 
-    model, errors = solve(stages, grid, raw, size)
+    model, errors = solve(stages, grid, raw, size, max_evals)
     metrics, validation = evaluate("joint", model, errors, train)
     filtered = prune(stages, errors, size)
     if any(len(a) != len(b) for a, b in zip(stages, filtered)):
-        candidate, trial_errors = solve(filtered, grid, raw, size)
+        candidate, trial_errors = solve(filtered, grid, raw, size, max_evals)
         trial, rows = evaluate("filtered", candidate, trial_errors, filtered[2])
         if trial[0] < metrics[0] and trial[1] <= metrics[1] and trial[2] >= metrics[2]:
             model, metrics, validation, train = candidate, trial, rows, filtered[2]
@@ -201,20 +224,15 @@ def benchmark(left, right, pairs, grid, raw, size, trim, output):
     good = np.concatenate([r[3] for r in rows])
     dy = np.concatenate([r[2] for r in rows])[good]
     basis = vertical_basis(xy[good], size)
-    if len(test) >= 3 and len(dy) and np.linalg.cond(basis) < 100:
-        coeff = np.linalg.lstsq(basis, dy, rcond=None)[0]
-        corrected = score(validation, coeff, size)
-        print(f"Trial vertical correction: validation RMS {corrected[0]:.2f} px")
-        if corrected[0] < .9 * metrics[0] and all(
-                score([row], coeff, size)[0] <= score([row])[0] for row in validation):
-            model["vertical_coeff"] = coeff
-            metrics = corrected
-            print("Using held-out validated vertical correction")
-            for row in validation:
-                report.append(["corrected", row[0], "validation", "", *score([row], coeff, size),
-                               np.linalg.norm(model["T"])])
-    if "vertical_coeff" in model:
-        dy = dy - basis @ model["vertical_coeff"]
+    coeff = choose_correction(basis, dy, validation, size)
+    if coeff is not None:
+        model["vertical_coeff"] = coeff
+        metrics = score(validation, coeff, size)
+        print("Using held-out validated vertical correction")
+        for row in validation:
+            report.append(["corrected", row[0], "validation", "", *score([row], coeff, size),
+                           np.linalg.norm(model["T"])])
+        dy = dy - basis @ coeff
     if len(dy):
         model["vertical_limit"] = np.clip(np.percentile(abs(dy), 90), 1.5, 3.)
         print(f"Vertical tolerance: {model['vertical_limit']:.2f} px")

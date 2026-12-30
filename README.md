@@ -85,7 +85,14 @@ python3 stereo_vision.py scene.png --calibration calibration_joint.npz --output 
 
 The joint fit shares focal lengths, principal point and distortion in full-sensor coordinates. It optimizes the relative mirror pose and board poses together. Every fourth accepted stereo shot is reserved for comparing the independent and shared fits. The saved fit excludes those shots. Check the validation rows in the CSV for vertical RMS, fraction of usable corners, and error in 3D horizontal checker spacing. Lower errors at comparable coverage are encouraging. These validation images influence model selection, so check absolute depth separately on a new measured target.
 
-The script tries dropping unusually noisy training frames while keeping spatial coverage. It accepts a filtered fit only if validation vertical RMS improves without worse spacing error or coverage. A quadratic correction to vertical mismatch requires at least three validation poses, at least 10% overall improvement and no worse RMS on any validation pose. It leaves horizontal disparity unchanged. Joint vertical tolerance uses the training residuals and is bounded between 1.5 and 3 pixels. Older archives keep 1.5 pixels.
+The script tries dropping unusually noisy training frames while keeping spatial coverage. It accepts a filtered fit only if validation vertical RMS improves without worse spacing error or coverage. The fit tests linear and quadratic corrections based on image row and a full two-dimensional quadratic surface. Each correction requires at least three validation poses, at least 10% overall improvement and no worse RMS on any validation pose. It leaves horizontal disparity unchanged. Joint vertical tolerance uses the training residuals and is bounded between 1.5 and 3 pixels. Older archives keep 1.5 pixels.
+
+If the joint optimizer stops at 80 evaluations, compare another fit on the same saved images. This can take longer on the Pi. Each optimization gets its own evaluation budget. The optional output name also sets the CSV report name.
+
+```bash
+python3 calibration_sequence.py --precise --retry --joint --max-evals 400 --output trial.npz
+python3 stereo_vision.py scene.png --calibration trial.npz --output trial.png
+```
 
 ### Diagnose skipped shots
 

@@ -98,6 +98,7 @@ def main():
     parser.add_argument("--board", nargs=2, type=int, default=(9, 6),
                         metavar=("COLS", "ROWS"), help="Inner corners (default 9 6)")
     parser.add_argument("--joint", action="store_true", help="Benchmark shared lens on precise shots")
+    parser.add_argument("--max-evals", type=int, default=80, help="Evaluation budget per joint fit")
     parser.add_argument("--output", help="Default calibration.npz or calibration_joint.npz")
     parser.add_argument("--trim", type=int, help="Pixels removed on each side of seam (default 5%% of frame width)")
     parser.add_argument("--preview", help="Save first upright cropped pair for inspection")
@@ -172,7 +173,7 @@ def main():
     if args.joint:
         try:
             benchmark(first, second, dict(zip(paths, zip(left, right))), grid, raw_size,
-                      size, trim, args.output)
+                      size, trim, args.output, args.max_evals)
         except (ValueError, ImportError, cv2.error) as exc:
             parser.error(str(exc))
         return
