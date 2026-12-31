@@ -161,6 +161,16 @@ The matcher enhances local contrast and searches at full and half resolution. It
 
 ORB candidates are selected across a 6 × 6 grid so textured areas share the feature budget. The terminal reports counts for nine regions of the upright left image, combining both scales. Compare tracked and aligned counts. Many tracked points with few aligned points and a large signed median dy suggest local rectification error. A low initial feature count suggests little usable texture. The disparity column precedes local outlier filtering. Overlapping labels are skipped.
 
+To compare sparse coverage on the same scene over SSH, capture once and replay twice.
+
+```bash
+python3 stereo_vision.py --save-pair scene.png
+python3 stereo_vision.py scene.png --calibration trial.npz --output normal.png
+python3 stereo_vision.py scene.png --calibration trial.npz --coverage --confidence --output coverage.png > coverage.csv
+```
+
+Experimental `--coverage` estimates vertical drift from other nearby cells. At least four cells must agree on the offset and two must also support the candidate disparity. Candidates beyond 25 px of vertical error are excluded. The archive tolerance still applies after correction. Regional median dy shows the original offset. Recovered points get lower confidence and can still be wrong on repetitive surfaces. Horizontal disparity, calibration files, checkerboard validation and dense maps are unchanged.
+
 [stereo_vision.py](stereo_vision.py) prints CSV for every accepted point, including those without a label. The first two columns are pixel coordinates in the upright cropped left view, measured from its top-left corner, even when the preview is resized. The third is depth along the rectified camera's forward axis. Direct distance to an off-center point can be longer. Use `--confidence` to append a relative score from vertical alignment and local disparity agreement. It is a heuristic, not a probability. Strongly isolated disparity outliers in populated 40-pixel cells are suppressed.
 
 Sparse markers use red below 500 mm, orange up to 1 m, yellow up to 1.5 m, green up to 2 m and blue beyond.

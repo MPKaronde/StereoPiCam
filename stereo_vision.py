@@ -91,7 +91,41 @@ def report_alignment(label, dy, tolerance):
           f"{high:+.2f} px, {count}/{len(finite)} within ±{tolerance:.2f} px", file=sys.stderr)
 
 
-def depths(left, right, cal, features=3500, check_board=False, confidence=False):
+def local_residuals(xy, disparity, dy, size, tolerance):
+    """Estimate vertical drift from other spatial cells, never the candidate's own."""
+    residual = dy.copy()
+    candidates = np.isfinite(disparity) & (disparity >= 1) & (abs(dy) <= 25)
+    cells = {}
+    for i in np.flatnonzero(candidates):
+        key = tuple((xy[i] * 48 / size).astype(int))
+        cells.setdefault(key, []).append(i)
+    # One vote per cell prevents multiscale duplicates from dominating the fit.
+    votes = {key: (np.median(dy[ids]), np.median(disparity[ids]))
+             for key, ids in cells.items()}
+    for (x, y), ids in cells.items():
+        rejected = [i for i in ids if abs(dy[i]) > tolerance]
+        if not rejected:
+            continue
+        neighbours = [votes[(x + dx, y + dy_cell)]
+                      for dx in range(-4, 5) for dy_cell in range(-4, 5)
+                      if 0 < dx*dx + dy_cell*dy_cell <= 16
+                      and (x + dx, y + dy_cell) in votes]
+        if len(neighbours) < 4:
+            continue
+        offsets, disparities = np.asarray(neighbours).T
+        offset = np.median(offsets)
+        agree = abs(offsets - offset) <= tolerance
+        if agree.sum() < max(4, .7 * len(neighbours)):
+            continue
+        for i in rejected:
+            similar = abs(disparities - disparity[i]) <= max(2., .1 * disparity[i])
+            if (similar & agree).sum() >= 2:
+                residual[i] -= offset
+    return residual
+
+
+def depths(left, right, cal, features=3500, check_board=False, confidence=False,
+           local_alignment=False):
     size = left.shape[:2][::-1]
     if tuple(cal["size"]) != size:
         raise ValueError("Image resolution differs from calibration")
@@ -139,6 +173,11 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
     if "vertical_coeff" in cal:
         dy -= vertical_basis(xy, size) @ cal["vertical_coeff"]
         report_alignment("After vertical correction", dy, tolerance)
+    original_dy = dy
+    if local_alignment and not check_board:
+        dy = local_residuals(xy, disparity, dy, size, tolerance)
+        report_alignment("After local alignment", dy, tolerance)
+    recovered = (abs(original_dy) > tolerance) & (abs(dy) <= tolerance)
     aligned = np.abs(dy) <= tolerance
     valid = aligned & (disparity >= 1) & np.isfinite(disparity)
     print(f"{aligned.sum()} vertically aligned, {valid.sum()} pass disparity", file=sys.stderr)
@@ -148,7 +187,7 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
               file=sys.stderr)
         for i in range(9):
             here = area == i
-            offsets = dy[here & finite]
+            offsets = original_dy[here & finite]
             median = f"{np.median(offsets):+.1f}" if len(offsets) else "--"
             name = ("top", "middle", "bottom")[i // 3] + "-" + ("left", "center", "right")[i % 3]
             print(f"{name:13} {coverage[i]} / {mutual[i]} / {here.sum()} / "
@@ -167,12 +206,14 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
     # isolated measurements or smoothing across genuine depth boundaries.
     xy, disparity, dy = xy[valid], disparity[valid], dy[valid]
     quality = 1 / (1 + (dy / tolerance)**2)
+    extra = recovered[valid]
+    quality[extra] *= .45
     if not check_board:
         cells = {}
         for i, (x, y) in enumerate(xy):
-            cells.setdefault((int(x // 40), int(y // 40)), []).append(i)
+            cells.setdefault((int(x // 40), int(y // 40), extra[i]), []).append(i)
         for i, (x, y) in enumerate(xy):
-            neighbours = cells[int(x // 40), int(y // 40)]
+            neighbours = cells[int(x // 40), int(y // 40), extra[i]]
             if len(neighbours) < 5:
                 continue
             nearby = disparity[neighbours]
@@ -184,6 +225,9 @@ def depths(left, right, cal, features=3500, check_board=False, confidence=False)
                 quality[i] = 0
             elif delta > max(2., .05 * median):
                 quality[i] *= .65
+    if local_alignment:
+        print(f"Additional locally supported measurements: {np.count_nonzero(quality[extra])}",
+              file=sys.stderr)
     for i in np.argsort(-quality, kind="stable"):
         if quality[i] > 0:
             point = (*xy[i], -P2[0, 3] / disparity[i])
@@ -240,8 +284,11 @@ def main():
     parser.add_argument("--features", type=int, default=3500, help="ORB features per view per scale (3500)")
     parser.add_argument("--points", type=int, default=50, help="Maximum nonoverlapping labels (50)")
     parser.add_argument("--confidence", action="store_true", help="Append match quality score to CSV")
+    parser.add_argument("--coverage", action="store_true", help="Recover sparse matches with local vertical agreement")
     parser.add_argument("--dense", metavar="PNG", help="Save experimental rectified SGBM heatmap")
     args = parser.parse_args()
+    if args.coverage and (args.check_board or args.save_pair):
+        parser.error("--coverage is for sparse scene matching only")
     if args.features < 2 or args.points < 1:
         parser.error("Use at least two features and one point")
     try:
@@ -266,7 +313,8 @@ def main():
                 # Original archives expect preassembled left-first pairs.
                 left, right = np.hsplit(frame, 2)
             print("left_x_px,left_y_px,rectified_depth_mm" + (",confidence" if args.confidence else ""))
-            points = depths(left, right, cal, args.features, args.check_board, args.confidence)
+            points = depths(left, right, cal, args.features, args.check_board, args.confidence,
+                            args.coverage)
             view = annotate(left, points, args.points)
             if args.dense:
                 from dense_depth import heatmap
