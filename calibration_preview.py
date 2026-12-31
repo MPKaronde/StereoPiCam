@@ -59,16 +59,28 @@ def live_preview(mode, trim, *, full=False):
         Thread(target=server.serve_forever, daemon=True).start()
         print("Preview at http://127.0.0.1:8080", flush=True)
 
-    def show(camera, message=None, stage=None):
+    def show(camera, message=None, stage=None, *, target=None, height=None, swap=False):
         yuv = camera.capture_array("lores")
         frame = cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420)
-        view = upright_view(frame, frame.shape[0] if full else None)
+        if height is not None:
+            height = round(height * frame.shape[0] / SENSOR_SIZE[1])
+        view = upright_view(frame, frame.shape[0] if full else height)
         h, w = view.shape[:2]
         margin = round(w * (SENSOR_SIZE[0] // 20 if trim is None else trim) / SENSOR_SIZE[0])
         if stage:
             width = max(1, w // 2 - margin)
             left, right = view[:, :width], view[:, -width:]
             if stage == "stereo":
+                if swap:
+                    left, right = right, left
+                if target is not None:
+                    # Show both crops without obscuring the printed pattern.
+                    for half in (left, right):
+                        for i in (1, 2):
+                            cv2.line(half, (width*i//3, 0), (width*i//3, h), (110, 110, 110), 1)
+                            cv2.line(half, (0, h*i//3), (width, h*i//3), (110, 110, 110), 1)
+                    x, y = target
+                    cv2.circle(left, (int(x*width), int(y*h)), 10, (0, 255, 255), 2)
                 view = cv2.hconcat([left, right])
             else:
                 view = left if stage == "left" else right

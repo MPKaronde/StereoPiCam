@@ -182,6 +182,43 @@ left_x_px,left_y_px,rectified_depth_mm
 159.0,106.0,978.3
 ```
 
+## Tape-distance calibration with ChArUco
+
+Use this optional experiment after fitting the mirror geometry. It uses OpenCV's `aruco.CharucoDetector` and your existing archive, defaulting to `trial.npz`. The original checkerboard is still used for geometric calibration.
+
+Print [the project A4 target](misc/charuco_7x5_35mm_A4.pdf) at actual size, or use the [Calib.io generator](https://calib.io/pages/camera-calibration-pattern-generator) with ChArUco, 297 × 210 mm, 7 columns, 5 rows, 35 mm checker width, dictionary DICT_4X4_50, start ID 0 and legacy off. The pattern is 245 × 175 mm. The project PDF uses 24.5 mm marker edges. If the generator sets a different width, measure the black marker including its border and pass `--marker-mm` in mm. Check the printed square size and mount the paper flat on rigid cardboard.
+
+Keep the camera fixed. Mark a consistent tape origin on the enclosure and measure forward to the printed face. Keep that face parallel to the camera's frontal plane. When sliding the board sideways, keep its forward depth constant. A diagonal tape reading or turning the board toward the lens will introduce a false depth gradient. Corrected output estimates forward depth relative to this tape origin.
+
+```bash
+# From your computer
+ssh -L 8080:127.0.0.1:8080 pi@pi
+# On the Pi
+cd ~/Documents/StereoPiCam
+python3 depth_calibration.py --calibration trial.npz
+```
+
+Open [the live view](http://127.0.0.1:8080/). Place the board near the yellow guide in the left view and keep it visible in both. The script prompts for 20, 30, 40, 60, 80, 100 and 120 inches. Press Enter in SSH once per placement. Hold still through the two-second delay. A failed detection repeats the prompt. Enter `s` to skip or `q` to finish early. A minimum of six common corners across multiple rows and columns is required. Watch the terminal for a summary after each shot. Use `--live monitor` for a Pi desktop.
+
+For a more thorough run, collect nine board locations per distance. Fractional inches are supported.
+
+```bash
+python3 depth_calibration.py --calibration trial.npz --positions 9 --distances 24 36 48 60 72 96 118.11
+```
+
+Each run gets a new `depth_runs/<timestamp>/` directory with raw frames, `observations.csv` and a signed depth error map. Millimeters are used for all distance data (1 inch = 25.4 mm). Coordinates, disparities and vertical errors use pixels. Corner IDs allow a wider vertical check of 25 px for this experiment. Inspect the recorded residuals for poor alignment.
+
+At least four distinct accepted distances trigger automatic fitting. The script holds out one entire distance at a time and writes `depth_validation.csv`. It tests offset and affine models, adds a quadratic range term at five distances, and tests spatial terms only with at least six of nine board-center regions covered. A correction must improve mean per-distance median absolute error by more than 10% without increasing any sampled region or distance's median error by more than the larger of 5 mm and 15%. A more complex model must then improve the score a further 5%. Check the result at another measured distance before relying on it.
+
+```bash
+# Replace the example path with the folder printed at capture
+RUN=depth_runs/your_timestamp
+python3 depth_calibration.py --calibration trial.npz --fit "$RUN"
+python3 stereo_vision.py --calibration trial.npz --coverage --correction "$RUN/depth_correction.npz" --output corrected.png
+```
+
+Refitting reads saved observations without the camera. Use the correction only if the fit reports success. It is bound to the original stereo archive and applies only to sparse scene measurements. It omits points outside the observed raw depth range and, for spatial models, outside the sampled convex hull. Recollect after changing calibration, optics or tape origin.
+
 ## Check depth accuracy
 
 Use a fresh shot of the default 9 × 6 inner-corner board on a flat surface facing the rig. Keep the whole grid visible in both crops. Run this command once per position, changing the output filename to keep each preview.

@@ -281,12 +281,15 @@ def main():
     parser.add_argument("--check-board", action="store_true", help="Measure the default checkerboard by thirds")
     parser.add_argument("--output", help="Save annotated preview instead of opening a window")
     parser.add_argument("--calibration", default="calibration.npz")
+    parser.add_argument("--correction", help="Apply a validated tape-distance correction to sparse scene points")
     parser.add_argument("--features", type=int, default=3500, help="ORB features per view per scale (3500)")
     parser.add_argument("--points", type=int, default=50, help="Maximum nonoverlapping labels (50)")
     parser.add_argument("--confidence", action="store_true", help="Append match quality score to CSV")
     parser.add_argument("--coverage", action="store_true", help="Recover sparse matches with local vertical agreement")
     parser.add_argument("--dense", metavar="PNG", help="Save experimental rectified SGBM heatmap")
     args = parser.parse_args()
+    if args.correction and (args.save_pair or args.check_board or args.dense):
+        parser.error("--correction applies to sparse scene measurements only")
     if args.coverage and (args.check_board or args.save_pair):
         parser.error("--coverage is for sparse scene matching only")
     if args.features < 2 or args.points < 1:
@@ -315,6 +318,9 @@ def main():
             print("left_x_px,left_y_px,rectified_depth_mm" + (",confidence" if args.confidence else ""))
             points = depths(left, right, cal, args.features, args.check_board, args.confidence,
                             args.coverage)
+            if args.correction:
+                from depth_correction import corrected_points
+                points = corrected_points(points, args.correction, args.calibration, tuple(cal["size"]))
             view = annotate(left, points, args.points)
             if args.dense:
                 from dense_depth import heatmap
