@@ -24,6 +24,31 @@ def synthetic_pair():
 
 
 class TapeTest(unittest.TestCase):
+    def test_panel(self):
+        _, cal = synthetic_pair()
+        view = np.full((480, 640), 255, np.uint8)
+        for n, (x, y) in enumerate([(45, 10), (455, 10), (250, 190),
+                                    (45, 365), (455, 365)], 1):
+            view[y:y+100, x:x+140] = dc.make_board(24.5, n).generateImage((140, 100))
+        right = np.roll(view, -36, axis=1)
+        detector = dc.PanelDetector(24.5)
+
+        def pair():
+            raw = cv2.rotate(np.hstack([view, right]), cv2.ROTATE_180)
+            return cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+
+        rows = dc.measure(pair(), cal, detector)
+        self.assertEqual(set(map(tuple, rows[:, :2])),
+                         {(n, c) for n in range(1, 6) for c in range(24)})
+        np.testing.assert_allclose(rows[:, -1], 1000, atol=.2)
+        right[:120] = 255
+        view[350:] = 255
+        rows = dc.measure(pair(), cal, detector)
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(set(rows[:, 0]), {3})
+        with self.assertRaisesRegex(ValueError, "resolution"):
+            dc.measure(pair()[:-1], cal, detector)
+
     def test_capture(self):
         frame, cal = synthetic_pair()
         with tempfile.TemporaryDirectory() as tmp, patch.object(dc, "open_camera") as camera, \

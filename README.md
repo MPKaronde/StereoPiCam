@@ -186,7 +186,15 @@ left_x_px,left_y_px,rectified_depth_mm
 
 Use this optional experiment after fitting the mirror geometry. It uses OpenCV's `aruco.CharucoDetector` and your existing archive, defaulting to `trial.npz`. The original checkerboard is still used for geometric calibration.
 
-Print [the project A4 target](misc/charuco_7x5_35mm_A4.pdf) at actual size, or use the [Calib.io generator](https://calib.io/pages/camera-calibration-pattern-generator) with ChArUco, 297 × 210 mm, 7 columns, 5 rows, 35 mm checker width, dictionary DICT_4X4_50, start ID 0 and legacy off. The pattern is 245 × 175 mm. The project PDF uses 24.5 mm marker edges. If the generator sets a different width, measure the black marker including its border and pass `--marker-mm` in mm. Check the printed square size and mount the paper flat on rigid cardboard.
+Print all five landscape A4 PDFs at **100% / actual size**. Verify a square measures 35 mm and the pattern measures 245 ? 175 mm. Mount the untrimmed sheets corner to corner on a flat rigid surface, with all headings upright. Allow 891 ? 630 mm (35.08 ? 24.80 inches).
+
+| Left | Center | Right |
+| --- | --- | --- |
+| [1 Top left](misc/charuco_panel/1_top_left.pdf) | | [2 Top right](misc/charuco_panel/2_top_right.pdf) |
+| | [3 Center](misc/charuco_panel/3_center.pdf) | |
+| [4 Bottom left](misc/charuco_panel/4_bottom_left.pdf) | | [5 Bottom right](misc/charuco_panel/5_bottom_right.pdf) |
+
+Each 7 ? 5 sheet uses 24.5 mm markers from DICT_4X4_100 starting at IDs 0, 18, 36, 54 and 72 respectively. Each has 24 inner corners. The CSV identifies each point by `board_id` and local `corner_id`. The original [single sheet](misc/charuco_7x5_35mm_A4.pdf) still works alone as sheet 1. Avoid duplicate sheets.
 
 Keep the camera fixed. Mark a consistent tape origin on the enclosure and measure forward to the printed face. Keep that face parallel to the camera's frontal plane. When sliding the board sideways, keep its forward depth constant. A diagonal tape reading or turning the board toward the lens will introduce a false depth gradient. Corrected output estimates forward depth relative to this tape origin.
 
@@ -198,7 +206,7 @@ cd ~/Documents/StereoPiCam
 python3 depth_calibration.py --calibration trial.npz
 ```
 
-Open [the live view](http://127.0.0.1:8080/). Place the board near the yellow guide in the left view and keep it visible in both. The script prompts for 20, 30, 40, 60, 80, 100 and 120 inches. Press Enter in SSH once per placement. Hold still through the two-second delay. A failed detection repeats the prompt. Enter `s` to skip or `q` to finish early. A minimum of six common corners across multiple rows and columns is required. Watch the terminal for a summary after each shot. Use `--live monitor` for a Pi desktop.
+Open [the live view](http://127.0.0.1:8080/). Aim sheet 3 at the yellow guide in the left view. The outer sheets can fall outside the frame at close range. The script prompts for 20, 30, 40, 60, 80, 100 and 120 inches. Press Enter in SSH once per placement. Hold still through the two-second delay. A failed detection repeats the prompt. Enter `s` to skip or `q` to finish early. Each sheet needs six valid corners shared between reflections across multiple rows and columns. One qualifying sheet is enough. The preview reports accepted sheet numbers and total corners. Watch the terminal for a summary after each shot. Use `--live monitor` for a Pi desktop.
 
 For a more thorough run, collect nine board locations per distance. Fractional inches are supported.
 
@@ -208,7 +216,7 @@ python3 depth_calibration.py --calibration trial.npz --positions 9 --distances 2
 
 Each run gets a new `depth_runs/<timestamp>/` directory with raw frames, `observations.csv` and a signed depth error map. Millimeters are used for all distance data (1 inch = 25.4 mm). Coordinates, disparities and vertical errors use pixels. Corner IDs allow a wider vertical check of 25 px for this experiment. Inspect the recorded residuals for poor alignment.
 
-At least four distinct accepted distances trigger automatic fitting. The script holds out one entire distance at a time and writes `depth_validation.csv`. It tests offset and affine models, adds a quadratic range term at five distances, and tests spatial terms only with at least six of nine board-center regions covered. A correction must improve mean per-distance median absolute error by more than 10% without increasing any sampled region or distance's median error by more than the larger of 5 mm and 15%. A more complex model must then improve the score a further 5%. Check the result at another measured distance before relying on it.
+At least four distinct accepted distances trigger automatic fitting. The script holds out one entire distance at a time and writes `depth_validation.csv`. It tests offset and affine models, adds a quadratic range term at five distances, and tests spatial terms when sheet centers cover at least six of nine regions, or five regions with all five sheets represented across the run. A correction must improve mean per-distance median absolute error by more than 10% without increasing any sampled region or distance's median error by more than the larger of 5 mm and 15%. A more complex model must then improve the score a further 5%. Check the result at another measured distance before relying on it.
 
 ```bash
 # Replace the example path with the folder printed at capture

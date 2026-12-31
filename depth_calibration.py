@@ -17,19 +17,41 @@ from stereo_vision import rectify
 from test_shot import open_camera, SENSOR_SIZE
 
 
-def make_board(marker_mm):
+BOARD_STARTS = (0, 18, 36, 54, 72)
+
+
+def make_board(marker_mm, number=1):
     if not hasattr(getattr(cv2, "aruco", None), "CharucoDetector"):
         raise ValueError("OpenCV with aruco.CharucoDetector required. Check python3-opencv on the Pi.")
-    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-    return cv2.aruco.CharucoBoard((7, 5), 35., marker_mm, dictionary)
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_100)
+    start = BOARD_STARTS[number - 1]
+    ids = np.arange(start, start + 17, dtype=np.int32)
+    return cv2.aruco.CharucoBoard((7, 5), 35., marker_mm, dictionary, ids)
 
 
-def detect(view, detector):
-    gray = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
-    corners, ids, _, _ = detector.detectBoard(gray)
-    if ids is None:
-        return {}
-    return dict(zip(ids.ravel(), corners.reshape(-1, 2)))
+class PanelDetector:
+    def __init__(self, marker_mm):
+        board = make_board(marker_mm)
+        self.markers = cv2.aruco.ArucoDetector(board.getDictionary())
+        self.corners = cv2.aruco.CharucoDetector(board)
+
+    def detect(self, view):
+        gray = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
+        boxes, ids, _ = self.markers.detectMarkers(gray)
+        found = {}
+        if ids is None:
+            return found
+        # Scan once per reflection. Interpolate each sheet in local ID space.
+        for number, start in enumerate(BOARD_STARTS, 1):
+            indices = np.flatnonzero((ids >= start) & (ids < start + 17))
+            if len(indices) < 2:
+                continue
+            points, local, _, _ = self.corners.detectBoard(
+                gray, markerCorners=[boxes[i] for i in indices], markerIds=ids[indices] - start)
+            if local is not None:
+                for i, point in zip(local.ravel(), points.reshape(-1, 2)):
+                    found[number, int(i)] = point
+        return found
 
 
 def measure(frame, cal, detector):
@@ -39,13 +61,13 @@ def measure(frame, cal, detector):
     views = split_views(frame, int(cal["trim"]), bool(cal["swap"]), height=size[1])
     if views[0].shape[:2][::-1] != size:
         raise ValueError("Calibration size and trim disagree")
-    a, b = [detect(view, detector) for view in views]
-    ids = np.array(sorted(a.keys() & b.keys()), dtype=int)
-    if len(ids) < 6:
-        print(f"Detected {len(a)} left, {len(b)} right, {len(ids)} shared. Need 6 shared corners.")
+    a, b = [detector.detect(view) for view in views]
+    keys = sorted(a.keys() & b.keys())
+    if len(keys) < 6:
+        print(f"Detected {len(a)} left, {len(b)} right, {len(keys)} shared. Need 6 shared corners.")
         return None
-    xy = np.float32([a[i] for i in ids])
-    uv = np.float32([b[i] for i in ids])
+    xy = np.float32([a[i] for i in keys])
+    uv = np.float32([b[i] for i in keys])
     K1, D1, K2, D2, R, T = (cal[k] for k in ("K1","D1","K2","D2","R","T"))
     r1, r2, p1, p2, *_ = cv2.stereoRectify(K1, D1, K2, D2, size, R, T,
                                             flags=cv2.CALIB_ZERO_DISPARITY)
@@ -56,15 +78,21 @@ def measure(frame, cal, detector):
         dy -= vertical_basis(xy, size) @ cal["vertical_coeff"]
     # IDs identify the same physical corner even with residual vertical drift.
     valid = np.isfinite(disp) & (disp >= 1) & (abs(dy) <= 25)
-    if valid.sum() < 6 or len(set(ids[valid] // 6)) < 2 or len(set(ids[valid] % 6)) < 2:
-        print("Need at least six valid corners spanning multiple rows and columns.")
+    boards, ids = np.array(keys).T
+    for number in np.unique(boards):
+        keep = (boards == number) & valid
+        local = ids[keep]
+        if len(local) < 6 or len(set(local // 6)) < 2 or len(set(local % 6)) < 2:
+            valid[keep] = False
+    if not valid.any():
+        print("Need six valid corners across multiple rows and columns on one sheet.")
         return None
-    return np.column_stack((ids[valid], xy[valid], disp[valid], dy[valid], -p2[0,3]/disp[valid]))
+    return np.column_stack((boards[valid], ids[valid], xy[valid], disp[valid],
+                            dy[valid], -p2[0,3]/disp[valid]))
 
 
 def capture(args, cal, folder):
-    board = make_board(args.marker_mm)
-    detector = cv2.aruco.CharucoDetector(board)
+    detector = PanelDetector(args.marker_mm)
     targets = [(0.5, 0.5)]
     if args.positions == 9:
         targets += [(x, y) for y in (.2, .5, .8) for x in (.2, .5, .8) if (x,y) != (.5,.5)]
@@ -74,7 +102,7 @@ def capture(args, cal, folder):
     with (folder / "observations.csv").open("w", newline="") as stream, live_preview(
             args.live, int(cal["trim"])) as show, open_camera(preview=True) as camera:
         writer = csv.writer(stream)
-        writer.writerow(["shot","reference_mm","corner_id","x_px","y_px","disparity_px",
+        writer.writerow(["shot","reference_mm","board_id","corner_id","x_px","y_px","disparity_px",
                          "vertical_error_px","depth_mm"])
         shot = 0
         status = ""
@@ -114,10 +142,11 @@ def capture(args, cal, folder):
                     path = folder / f"shot_{shot:03}.png"
                     if not cv2.imwrite(str(path), frame):
                         raise OSError(f"Could not save {path}")
-                    for corner, x, y, d, dy, z in rows:
-                        writer.writerow([shot, mm, int(corner), x, y, d, dy, z])
+                    for board, corner, x, y, d, dy, z in rows:
+                        writer.writerow([shot, mm, int(board), int(corner), x, y, d, dy, z])
                     stream.flush()
-                    status = f"Last: {len(rows)}/24, {np.median(rows[:, -1]):.1f} mm"
+                    numbers = ",".join(map(str, np.unique(rows[:, 0].astype(int))))
+                    status = f"Sheets {numbers}  {len(rows)} corners, {np.median(rows[:, -1]):.1f} mm"
                     print(status, flush=True)
                     break
 

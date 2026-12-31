@@ -85,14 +85,18 @@ def fit(folder, calibration, size):
     if len(distances) < 4:
         print("Need at least four accepted distances to validate a correction.")
         return
-    centers = np.array([xy[table["shot"] == i].mean(axis=0) for i in np.unique(table["shot"])])
+    # Older single-board runs only have a shot number.
+    fields = ["shot", "board_id"] if "board_id" in table.dtype.names else ["shot"]
+    groups = table[fields]
+    centers = np.array([xy[groups == key].mean(axis=0) for key in np.unique(groups)])
     tiles = np.clip((centers * 3 / size).astype(int), 0, 2)
     coverage = len(np.unique(tiles, axis=0))
     print(f"Board centers covered {coverage}/9 regions.")
     models = {"original": 0, "offset": 1, "affine": 2}
     if len(distances) >= 5:
         models["range"] = 3
-        if coverage >= 6:
+        if coverage >= 6 or (coverage >= 5 and "board_id" in table.dtype.names
+                             and len(np.unique(table["board_id"])) == 5):
             models.update(spatial_linear=5, spatial_quadratic=8)
     best = None
     regions = np.clip((xy * 3 / size).astype(int), 0, 2) @ np.array([1, 3])
